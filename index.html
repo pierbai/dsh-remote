@@ -9,18 +9,41 @@
 <meta name="theme-color" content="#0f0f10">
 <title>DSH</title>
 <style>
-  :root{
+  /* ===== theme system (dsh-TUI inspired) =====
+     data-theme on <html>: dark (default) / light / pink-night / claude-paper */
+  :root, html[data-theme="dark"]{
     --bg:#0f0f10; --sidebar:#151517; --panel:#1b1b1f; --panel2:#232329; --line:#2a2a31;
     --fg:#ececf1; --dim:#8e8e99; --dimmer:#5d5d66;
     --accent:#4f6ef7; --accent2:#8a9dff; --user:#3b5bdb;
     --ok:#34c77b; --err:#e5534b; --warn:#e8a33d;
+  }
+  html[data-theme="light"]{
+    --bg:#fafaf7; --sidebar:#f0efe9; --panel:#ffffff; --panel2:#e9e8e2; --line:#d8d7d0;
+    --fg:#26251f; --dim:#8a8878; --dimmer:#b5b3a5;
+    --accent:#3b5bdb; --accent2:#34509e; --user:#e8eefc;
+    --ok:#1f8a55; --err:#c93a31; --warn:#b37817;
+  }
+  html[data-theme="pink-night"]{
+    --bg:#1a1220; --sidebar:#211729; --panel:#281c33; --panel2:#332441; --line:#3d2b4d;
+    --fg:#f3e8f5; --dim:#a48cb0; --dimmer:#6f5a7c;
+    --accent:#d05c9e; --accent2:#e58fc4; --user:#8a3b6b;
+    --ok:#4cb98a; --err:#e56b8a; --warn:#e8a33d;
+  }
+  html[data-theme="ocean"]{
+    --bg:#0b1418; --sidebar:#0f1c22; --panel:#13242c; --panel2:#1a3039; --line:#223c47;
+    --fg:#e4eef2; --dim:#7f99a3; --dimmer:#56707a;
+    --accent:#22a7c9; --accent2:#6fd0e8; --user:#1a6f8a;
+    --ok:#34c78e; --err:#e5534b; --warn:#e8a33d;
+  }
+  :root{
     --radius:12px; --safe-b:env(safe-area-inset-bottom,0px);
     --safe-t:env(safe-area-inset-top,0px);
   }
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
   html,body{margin:0; height:100%; background:var(--bg); color:var(--fg);
     font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Segoe UI",sans-serif;
-    font-size:16px; overscroll-behavior:none}
+    font-size:16px; overscroll-behavior:none;
+    transition:background .25s ease, color .25s ease}
 
   /* ===== app shell: sidebar + main ===== */
   #shell{display:flex; height:100%; max-width:1400px; margin:0 auto}
@@ -141,6 +164,83 @@
     #menuBtn{display:block}
     #msgs{padding:14px 12px}
   }
+
+  /* ===== dsh-TUI inspired additions ===== */
+
+  /* tool cards: collapsed one-liner by default, tap to expand */
+  .toolCard{border:1px solid var(--line); border-left:3px solid var(--accent);
+    background:var(--panel2); border-radius:8px; margin:5px 0; overflow:hidden}
+  .toolCard .tcHead{display:flex; align-items:center; gap:8px; padding:7px 11px;
+    cursor:pointer; font:12px/1.4 ui-monospace,Menlo,monospace; color:var(--accent2)}
+  .toolCard .tcHead .tcName{font-weight:600}
+  .toolCard .tcHead .tcArgs{color:var(--dim); white-space:nowrap; overflow:hidden;
+    text-overflow:ellipsis; flex:1; min-width:0}
+  .toolCard .tcHead .tcArrow{color:var(--dimmer); flex:none; transition:transform .15s}
+  .toolCard.open .tcHead .tcArrow{transform:rotate(90deg)}
+  .toolCard .tcBody{display:none; padding:9px 11px; border-top:1px dashed var(--line);
+    font:11.5px/1.5 ui-monospace,Menlo,monospace; white-space:pre-wrap;
+    word-break:break-all; max-height:300px; overflow-y:auto; color:var(--dim)}
+  .toolCard.open .tcBody{display:block}
+
+  /* long-text folding: >800 char blocks collapse with a tap-to-expand marker */
+  .foldBox{margin:5px 0}
+  .foldBox .foldContent{display:none}
+  .foldBox.open .foldContent{display:block}
+  .foldBox .foldMark{display:block; color:var(--accent2); font-size:12.5px;
+    padding:5px 2px; cursor:pointer; text-align:center;
+    border:1px dashed var(--line); border-radius:7px}
+  .foldBox.open .foldMark{display:none}
+
+  /* status bar under the composer (dsh-TUI style, condensed to one row) */
+  #statusBar{max-width:760px; margin:6px auto 0; display:flex; align-items:center;
+    gap:12px; font:11px/1.4 ui-monospace,Menlo,monospace; color:var(--dim);
+    padding:0 4px; flex-wrap:wrap}
+  #statusBar .sbSeg{white-space:nowrap}
+  #ctxBar{flex:1 1 90px; min-width:60px; height:5px; border-radius:3px;
+    background:var(--panel2); overflow:hidden; position:relative}
+  #ctxFill{height:100%; width:0%; border-radius:3px; background:var(--accent);
+    transition:width .4s ease}
+  #ctxFill.warn{background:var(--warn)} #ctxFill.danger{background:var(--err)}
+  #ctxText{min-width:52px}
+
+  /* launchpad: welcome screen for empty conversations */
+  #launchpad{display:none; flex-direction:column; align-items:center;
+    justify-content:center; height:100%; padding:24px; text-align:center; gap:14px}
+  #launchpad .lpLogo{width:64px; height:64px; border-radius:16px;
+    background:linear-gradient(135deg,var(--accent),#7b3ff7);
+    display:flex; align-items:center; justify-content:center; font-size:34px;
+    color:#fff; font-weight:800}
+  #launchpad .lpTitle{font-size:15px; letter-spacing:6px; color:var(--dim); font-weight:700}
+  #launchpad .lpTag{font-size:12.5px; color:var(--dimmer); margin-top:-6px}
+  #launchpad .lpInput{width:min(100%,480px); background:var(--panel);
+    border:1px solid var(--line); color:var(--fg); border-radius:14px;
+    padding:13px 16px; font-size:15.5px; outline:none; font-family:inherit; margin-top:8px}
+  #launchpad .lpInput:focus{border-color:var(--accent)}
+  #launchpad .lpActions{display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin-top:6px}
+  #launchpad .lpActions button{background:var(--panel); border:1px solid var(--line);
+    color:var(--fg); border-radius:10px; padding:9px 14px; font-size:13px; font-family:inherit}
+  #launchpad .lpActions button:active{background:var(--panel2)}
+
+  /* turn timeline: thin rail with per-turn dots, click to jump */
+  #timeline{position:fixed; right:3px; top:15%; bottom:22%; width:22px; z-index:20;
+    display:none; flex-direction:column; justify-content:space-around; align-items:center;
+    pointer-events:auto}
+  #timeline .tlDot{width:8px; height:8px; border-radius:50%; background:var(--dimmer);
+    opacity:.6; cursor:pointer; border:none; padding:0; pointer-events:auto}
+  #timeline .tlDot.cur{background:var(--accent); opacity:1; transform:scale(1.35)}
+  #timeline .tlDot.err{background:var(--err); opacity:.8}
+
+  /* theme picker (in sidebar footer) */
+  #sbFoot{padding:8px 10px calc(10px + var(--safe-b)); border-top:1px solid var(--line);
+    display:flex; gap:6px; align-items:center; flex-wrap:wrap}
+  #sbFoot .thLbl{font-size:11px; color:var(--dimmer); flex:none}
+  .thBtn{flex:1; min-width:44px; height:26px; border-radius:7px; border:1px solid var(--line);
+    cursor:pointer; padding:0; position:relative; overflow:hidden}
+  .thBtn[data-theme="dark"]{background:linear-gradient(135deg,#0f0f10 60%,#4f6ef7)}
+  .thBtn[data-theme="light"]{background:linear-gradient(135deg,#fafaf7 55%,#3b5bdb)}
+  .thBtn[data-theme="pink-night"]{background:linear-gradient(135deg,#1a1220 55%,#d05c9e)}
+  .thBtn[data-theme="ocean"]{background:linear-gradient(135deg,#0b1418 55%,#22a7c9)}
+  .thBtn.cur{outline:2px solid var(--accent); outline-offset:1px}
 </style>
 </head>
 <body>
@@ -153,7 +253,7 @@
   <button id="pairBtn">配对</button>
   <div id="pairErr"></div>
   <div id="diag" style="font:11px/1.7 ui-monospace,monospace;color:var(--dimmer);text-align:left;margin-top:8px"></div>
-  <div style="position:fixed;bottom:8px;right:12px;font:10px ui-monospace,monospace;color:var(--dimmer);z-index:50" id="buildStamp">build 2026-11-16T15:08</div>
+  <div style="position:fixed;bottom:8px;right:12px;font:10px ui-monospace,monospace;color:var(--dimmer);z-index:50" id="buildStamp">build 2026-11-23T14:30</div>
 </div>
 
 <!-- app shell -->
@@ -165,6 +265,13 @@
       <button id="newChatBtn">＋ 新建会话</button>
     </div>
     <div id="sbList"><div class="hint">加载中…</div></div>
+    <div id="sbFoot">
+      <span class="thLbl">主题</span>
+      <button class="thBtn" data-theme="dark" title="Dark"></button>
+      <button class="thBtn" data-theme="light" title="Light"></button>
+      <button class="thBtn" data-theme="pink-night" title="Pink Night"></button>
+      <button class="thBtn" data-theme="ocean" title="Ocean"></button>
+    </div>
   </nav>
   <main id="main">
     <div id="topbar">
@@ -174,11 +281,31 @@
         <div id="topConn"><span id="topDot"></span><span id="connText">连接中…</span></div>
       </div>
     </div>
-    <div id="msgs"></div>
+    <div id="msgsWrap" style="position:relative; flex:1; display:flex; min-height:0">
+      <div id="msgs"></div>
+      <div id="timeline"></div>
+      <div id="launchpad">
+        <div class="lpLogo">D</div>
+        <div class="lpTitle">DEEPSEEK / HARNESS</div>
+        <div class="lpTag">探索未至之境</div>
+        <input class="lpInput" id="lpInput" placeholder="输入第一句话,开始对话…">
+        <div class="lpActions">
+          <button id="lpRecent">⏱ 继续最近会话</button>
+          <button id="lpPick">📂 选择会话</button>
+        </div>
+      </div>
+    </div>
     <div id="composer">
       <div id="inputRow">
         <textarea id="promptInput" rows="1" placeholder="发消息…"></textarea>
         <button id="sendBtn">↑</button>
+      </div>
+      <div id="statusBar">
+        <span class="sbSeg" id="sbModel">GLM-Flash</span>
+        <span class="sbSeg" id="sbTurns">0 轮</span>
+        <div id="ctxBar"><div id="ctxFill"></div></div>
+        <span class="sbSeg" id="ctxText">—</span>
+        <span class="sbSeg" id="sbTokens">—</span>
       </div>
     </div>
   </main>
@@ -473,12 +600,15 @@ function updateLive() {
   el.body.innerHTML = mdLite(live.text);
   scrollBottom();
 }
-function addToolLine(name) {
+function addToolLine(name, argsText) {
   const el = ensureLive();
-  const d = document.createElement("div");
-  d.className = "tools";
-  d.textContent = `⚙ ${name}`;
-  el.wrap.insertBefore(d, el.typing);
+  const card = renderToolCard(name, argsText || "", "");
+  // typing lives INSIDE the bubble: insert relative to it there
+  if (el.typing && el.typing.parentNode) {
+    el.typing.parentNode.insertBefore(card, el.typing);
+  } else {
+    el.body ? el.body.parentNode.appendChild(card) : el.wrap.appendChild(card);
+  }
   scrollBottom();
 }
 function openDrawer(open) {
@@ -518,6 +648,7 @@ async function openSession(sid) {
   activeSession = sid;
   inConversation = true;
   store.active = sid;
+  hideLaunchpad();
   $("topT1").textContent = "加载中…";
   $("msgs").innerHTML = `<div class="hint">加载对话历史…</div>`;
   loadSidebar();  // refresh active highlight
@@ -535,12 +666,16 @@ async function openSession(sid) {
   }
   $("topT1").textContent =
     ((r.turns[0] && r.turns[0].prompt) || sid.slice(0, 20)).slice(0, 40);
+  // status bar: session-level usage from the bridge aggregate
+  if (r.usage) { sessionUsage = r.usage; updateStatusBar(); }
   if (!r.turns.length) {
     $("msgs").innerHTML = `<div class="hint">空会话,发第一条消息吧</div>`;
   }
+  const turnStatuses = [];
   let runningTurn = null;
   for (const turn of r.turns) {
     knownTasks[turn.taskId] = true;
+    turnStatuses.push(turn.status);
     addTurnSep(new Date((turn.startedAt || 0) * 1000).toLocaleString());
     addUserMsg(turn.prompt);
     if (turn.status === "running") {
@@ -552,6 +687,7 @@ async function openSession(sid) {
     }
     renderFinishedTurn(turn);
   }
+  buildTimeline(turnStatuses.length, turnStatuses);
   if (runningTurn) {
     ensureLive(); updateLive(); setStatus(true);
     $("sendBtn").disabled = true; $("sendBtn").classList.add("busy");
@@ -570,12 +706,30 @@ function renderFinishedTurn(turn) {
     $("msgs").appendChild(t);
   }
   const text = turn.final || turn.text || "（无回复）";
-  addMsg("assistant", mdLite(text));
+  // long-text folding for big replies
+  const folded = maybeFold(mdLite(text), text.length);
+  if (folded) {
+    const wrap = document.createElement("div");
+    wrap.className = "msg assistant";
+    const bub = document.createElement("div");
+    bub.className = "bubble";
+    bub.appendChild(folded);
+    wrap.appendChild(bub);
+    $("msgs").appendChild(wrap);
+  } else {
+    addMsg("assistant", mdLite(text));
+  }
   if (turn.status === "error") addErr("该任务未正常完成");
-  if (turn.tools && turn.tools.length) {
+  const tcs = turn.toolCalls && turn.toolCalls.length ? turn.toolCalls
+    : (turn.tools || []).map(n => ({ name: n, args: "" }));
+  if (tcs.length) {
+    // per-turn collapsed tool cards
+    for (const tc of tcs) {
+      $("msgs").appendChild(renderToolCard(tc.name, tc.args || "", ""));
+    }
     const meta = document.createElement("div");
     meta.className = "meta";
-    meta.textContent = `工具调用 ${turn.tools.length} 次`;
+    meta.textContent = `工具调用 ${tcs.length} 次`;
     $("msgs").appendChild(meta);
   }
 }
@@ -718,10 +872,39 @@ function handleDshEvent(ev) {
     live.text = (live.text || "") + (ev.text || "");
     updateLive();
   } else if (t === "tool_call") {
-    addToolLine(ev.name || ev.tool || "tool");
+    // headless event shape: {callId, tool, input} — pair with tool_result by callId
+    const tname = ev.name || ev.tool || "tool";
+    let argsText = "";
+    try {
+      const a = typeof ev.input === "string" ? JSON.parse(ev.input || "{}") : (ev.input || {});
+      if (a && typeof a === "object") {
+        argsText = Object.entries(a).map(([k, v]) => `${k}=${String(v).slice(0, 40)}`).join(" ").slice(0, 150);
+      }
+    } catch (e) { argsText = String(ev.input || "").slice(0, 100); }
+    addToolLine(tname, argsText);
+    if (live && live.toolCards === undefined) live.toolCards = [];
+    if (live) live.toolCards.push({ callId: ev.callId, name: tname, args: argsText });
+  } else if (t === "tool_result") {
+    // attach the result to its tool card if still live
+    if (live && live.el && live.toolCards && live.toolCards.length) {
+      const card = live.toolCards.find(c => c.callId === ev.callId);
+      if (card && card.args !== undefined) {
+        const resText = String(ev.result || ev.status || "").slice(0, 400);
+        card.args += (card.args ? " → " : "") + resText.slice(0, 60);
+      }
+    }
+  } else if (t === "status") {
+    // live usage updates for the status bar (inputTokens grows per request)
+    if (ev.usage && ev.usage.inputTokens) {
+      sessionUsage.inputTokens = Math.max(sessionUsage.inputTokens, ev.usage.inputTokens);
+      sessionUsage.outputTokens += ev.usage.outputTokens || 0;
+      updateStatusBar();
+    }
   } else if (t === "final") {
     live.finalText = ev.text || live.text;
     if (live.taskId) knownTasks[live.taskId] = true;
+    sessionUsage.turns += 1;
+    updateStatusBar();
     releaseBusy();
   } else if (t === "error") {
     addErr(ev.message || "error");
@@ -737,8 +920,11 @@ async function sendPrompt() {
   $("promptInput").value = "";
   $("promptInput").style.height = "auto";
   if (!activeSession) {
+    hideLaunchpad();
     $("msgs").innerHTML = "";
     $("topT1").textContent = "新会话";
+    sessionUsage = { inputTokens: 0, outputTokens: 0, turns: 0 };
+    updateStatusBar();
   }
   addUserMsg(text);
   busy = true;
@@ -1007,7 +1193,133 @@ function enterApp() {
   }
   loadSidebar();
   if (store.active) openSession(store.active);
-  else $("msgs").innerHTML = `<div class="hint">从左侧选择一个会话<br>或点「＋ 新建会话」</div>`;
+  else showLaunchpad();
+}
+
+/* ================= dsh-TUI inspired features ================= */
+
+/* ---- theme system ---- */
+(function themeSystem() {
+  const saved = localStorage.getItem("dsh_theme") || "dark";
+  document.documentElement.dataset.theme = saved;
+  const mark = () => document.querySelectorAll(".thBtn").forEach(b =>
+    b.classList.toggle("cur", b.dataset.theme === document.documentElement.dataset.theme));
+  document.querySelectorAll(".thBtn").forEach(b =>
+    b.addEventListener("click", () => {
+      document.documentElement.dataset.theme = b.dataset.theme;
+      localStorage.setItem("dsh_theme", b.dataset.theme);
+      mark();
+    }));
+  mark();
+})();
+
+/* ---- status bar (usage / context pressure, dsh-TUI style) ---- */
+let sessionUsage = { inputTokens: 0, outputTokens: 0, turns: 0 };
+const CTX_WINDOW = 128000;   // GLM-Flash context window (approx display)
+function fmtTokens(n) {
+  if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
+  if (n >= 1000) return (n / 1000).toFixed(1) + "k";
+  return String(n);
+}
+function updateStatusBar() {
+  const u = sessionUsage;
+  $("sbTurns").textContent = u.turns + " 轮";
+  // context estimate: input tokens of the whole conversation against the
+  // window (a coarse display, like the TUI's occupancy bar)
+  const used = u.inputTokens + u.outputTokens;
+  const pct = Math.min(100, Math.round(used / CTX_WINDOW * 100));
+  $("ctxFill").style.width = pct + "%";
+  $("ctxFill").className = pct >= 90 ? "danger" : (pct >= 75 ? "warn" : "");
+  $("ctxFill").id = "ctxFill";
+  $("ctxText").textContent = `${pct}% ${fmtTokens(used)}/${fmtTokens(CTX_WINDOW)}`;
+  $("sbTokens").textContent = `${fmtTokens(u.inputTokens)}→${fmtTokens(u.outputTokens)}`;
+}
+
+/* ---- launchpad ---- */
+function showLaunchpad() {
+  $("launchpad").style.display = "flex";
+  $("msgs").style.display = "none";
+  $("timeline").style.display = "none";
+}
+function hideLaunchpad() {
+  $("launchpad").style.display = "none";
+  $("msgs").style.display = "block";
+}
+$("lpInput").addEventListener("keydown", e => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    const v = e.target.value.trim();
+    if (!v) return;
+    e.target.value = "";
+    hideLaunchpad();
+    $("promptInput").value = v;
+    sendPrompt();
+  }
+});
+$("lpRecent").onclick = async () => {
+  const r = await bridgeCall("sessions", {}, 15000);
+  if (r && r.ok && r.sessions && r.sessions.length) {
+    openSession(r.sessions[0].session);
+  }
+};
+$("lpPick").onclick = () => { openDrawer(true); };
+
+/* ---- timeline rail ---- */
+function buildTimeline(turnCount, statuses) {
+  const tl = $("timeline");
+  if (turnCount < 3) { tl.style.display = "none"; return; }
+  tl.innerHTML = "";
+  tl.style.display = "flex";
+  const maxDots = Math.min(turnCount, 14);
+  for (let i = 0; i < maxDots; i++) {
+    const b = document.createElement("button");
+    b.className = "tlDot" + (statuses[i] === "error" ? " err" : "");
+    b.onclick = () => {
+      const seps = document.querySelectorAll(".turnSep");
+      if (seps[Math.min(i, seps.length - 1)]) {
+        seps[Math.min(i, seps.length - 1)].scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    };
+    tl.appendChild(b);
+  }
+}
+
+/* ---- tool card rendering (replaces the flat .tools line) ---- */
+function renderToolCard(name, argsText, resultText) {
+  const card = document.createElement("div");
+  card.className = "toolCard";
+  const head = document.createElement("div");
+  head.className = "tcHead";
+  head.innerHTML = `<span class="tcArrow">›</span><span class="tcName">${escapeHtml(name)}</span>` +
+    `<span class="tcArgs">${escapeHtml(argsText || "")}</span>`;
+  head.onclick = () => card.classList.toggle("open");
+  const body = document.createElement("div");
+  body.className = "tcBody";
+  const parts = [];
+  if (argsText) parts.push("▸ 参数\n" + argsText);
+  if (resultText) parts.push("▸ 结果\n" + resultText);
+  body.textContent = parts.join("\n\n") || "(无内容)";
+  card.appendChild(head);
+  card.appendChild(body);
+  return card;
+}
+
+/* ---- long-text folding (dsh-TUI: >800 chars collapse) ---- */
+const FOLD_LIMIT = 800;
+function maybeFold(longHtml, plainLen) {
+  if (plainLen <= FOLD_LIMIT) return null;   // no fold needed
+  const box = document.createElement("div");
+  box.className = "foldBox";
+  const content = document.createElement("div");
+  content.className = "foldContent";
+  content.innerHTML = longHtml;
+  const mark = document.createElement("span");
+  mark.className = "foldMark";
+  mark.textContent = `… 已折叠 ${plainLen} 字符(点击展开)`;
+  mark.onclick = () => box.classList.toggle("open");
+  box.appendChild(content);
+  box.appendChild(mark);
+  return box;
 }
 
 /* ================= wiring ================= */
@@ -1030,11 +1342,15 @@ $("newChatBtn").onclick = () => {
   inConversation = false;   // explicit new-chat intent: never auto-recover
   knownTasks = {};
   live = null; busy = false;
+  sessionUsage = { inputTokens: 0, outputTokens: 0, turns: 0 };
+  updateStatusBar();
   $("msgs").innerHTML = "";
+  $("timeline").style.display = "none";
   $("topT1").textContent = "新会话";
   $("sendBtn").disabled = false; $("sendBtn").classList.remove("busy");
+  showLaunchpad();
   loadSidebar();
-  $("promptInput").focus();
+  setTimeout(() => $("lpInput").focus(), 50);
 };
 
 // resume guard: iOS suspends timers mid-flight and the pending setTimeout
@@ -1068,7 +1384,7 @@ setInterval(() => { ensurePollAlive(); }, 10000);
 // auto-update check: fetch our own page source; when the deployed build
 // stamp changes, reload so the iPhone never runs a stale cached build
 (async function updateWatch() {
-  const MY_BUILD = "build 2026-11-16T15:08";
+  const MY_BUILD = "build 2026-11-23T14:30";
   const check = async () => {
     try {
       const r = await fetch(location.href, { cache: "no-store" });
