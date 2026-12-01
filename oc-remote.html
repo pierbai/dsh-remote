@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0d1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>opencode (remote)</title>
+<style>
+:root{
+  --bg:#0d1117; --card:#161b22; --card2:#1c2129; --line:#262d36;
+  --tx:#e6edf3; --dim:#8b949e; --acc:#58a6ff; --user:#0a6cff;
+  --ok:#3fb950; --err:#f85149; --warn:#d29922; --mono:ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--tx);
+  font:15px/1.55 -apple-system,"SF Pro Text","PingFang SC",system-ui,sans-serif;
+  overscroll-behavior-y:none}
+body{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+a{color:var(--acc)}
+
+/* header */
+#hdr{position:sticky;top:0;z-index:20;background:rgba(13,17,23,.92);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  padding:calc(env(safe-area-inset-top) + 8px) 14px 8px;border-bottom:1px solid var(--line);
+  display:flex;align-items:center;gap:8px}
+#hdr .logo{font-weight:700;font-size:17px;letter-spacing:.2px}
+#hdr .logo .dot{color:var(--ok)}
+#hdr .sub{font-size:11px;color:var(--dim);margin-top:1px}
+#hdr .sp{flex:1}
+.iconbtn{background:none;border:none;color:var(--dim);font-size:20px;padding:6px 8px;cursor:pointer}
+.iconbtn:active{color:var(--tx)}
+
+/* views */
+#view{padding:12px 12px 8px;max-width:760px;margin:0 auto}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 12px}
+.chip{background:var(--card);border:1px solid var(--line);border-radius:14px;
+  padding:4px 12px;font-size:12px;color:var(--dim)}
+.chip b{color:var(--tx);font-weight:600}
+.sec{font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.6px;margin:16px 4px 8px}
+
+/* running cards */
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;
+  padding:12px 14px;margin-bottom:10px;cursor:pointer;position:relative;overflow:hidden}
+.card:active{background:var(--card2)}
+.card .top{display:flex;align-items:center;gap:8px}
+.card .ttl{font-weight:600;font-size:15px;flex:1;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.pulse{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none;
+  box-shadow:0 0 0 0 rgba(63,185,80,.5);animation:pulse 1.6s infinite}
+.card.stale .pulse{background:var(--warn);animation:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(63,185,80,.45)}70%{box-shadow:0 0 0 9px rgba(63,185,80,0)}100%{box-shadow:0 0 0 0 rgba(63,185,80,0)}}
+.card .meta{color:var(--dim);font-size:12px;margin-top:4px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .tool{margin-top:9px;background:var(--bg);border:1px solid var(--line);
+  border-radius:8px;padding:7px 9px;font-family:var(--mono);font-size:11.5px;color:var(--acc);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .last{margin-top:8px;color:var(--tx);font-size:13px;opacity:.85;
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+
+/* history rows */
+.hrow{display:flex;align-items:center;gap:10px;background:var(--card);
+  border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px;cursor:pointer}
+.hrow:active{background:var(--card2)}
+.hrow .t{flex:1;min-width:0}
+.hrow .t .ttl{font-size:14px;font-weight:550;
+  overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}
+.hrow .t .meta{color:var(--dim);font-size:11.5px;margin-top:2px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow .tok{color:var(--dim);font-family:var(--mono);font-size:10.5px;text-align:right;flex:none}
+
+/* search bar */
+.search{display:flex;gap:8px;margin:0 0 12px}
+.search input{flex:1;background:var(--card);border:1px solid var(--line);border-radius:10px;
+  padding:9px 12px;color:var(--tx);font-size:14px;outline:none}
+.search input:focus{border-color:var(--acc)}
+.search button{background:var(--card);border:1px solid var(--line);border-radius:10px;
+  color:var(--acc);padding:9px 14px;font-size:14px}
+
+/* session detail (chat bubbles) */
+.bub{max-width:86%;border-radius:16px;padding:9px 13px;margin-bottom:10px;
+  font-size:14.5px;word-break:break-word;overflow-wrap:anywhere}
+.bub-user{background:var(--user);color:#fff;margin-left:auto;border-bottom-right-radius:5px}
+.bub-bot{background:var(--card);border:1px solid var(--line);border-bottom-left-radius:5px}
+.bub pre.code{background:var(--bg);border:1px solid var(--line);border-radius:8px;
+  padding:9px 11px;overflow-x:auto;margin:8px 0;font-family:var(--mono);font-size:12px}
+.bub code{font-family:var(--mono);font-size:.92em;background:var(--bg);
+  border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+.bub table{border-collapse:collapse;margin:8px 0;font-size:12.5px;width:100%}
+.bub th,.bub td{border:1px solid var(--line);padding:4px 8px;text-align:left}
+details.rea{margin:0 0 10px;max-width:86%}
+details.rea summary{color:var(--dim);font-size:12px;cursor:pointer;padding:4px 0}
+details.rea .body{background:var(--card);border:1px dashed var(--line);border-radius:10px;
+  padding:8px 11px;font-family:var(--mono);font-size:11.5px;color:var(--dim);
+  white-space:pre-wrap;word-break:break-word;max-height:300px;overflow-y:auto}
+details.tool{background:var(--card);border:1px solid var(--line);border-radius:12px;
+  margin:0 0 10px;max-width:92%}
+details.tool summary{display:flex;align-items:center;gap:8px;padding:8px 12px;
+  font-family:var(--mono);font-size:12px;cursor:pointer;list-style:none}
+details.tool summary::-webkit-details-marker{display:none}
+details.tool .tname{color:var(--acc);font-weight:600}
+details.tool .tsum{color:var(--dim);flex:1;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.tool .body{border-top:1px solid var(--line);padding:8px 12px}
+details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
+  font-family:var(--mono);font-size:11.5px;max-height:260px;overflow-y:auto}
+.st{font-size:10px;padding:2px 7px;border-radius:8px;flex:none}
+.st-run{color:var(--warn)}
+.st-error{color:var(--err)}
+.st-completed{color:var(--ok)}
+.st-unknown{color:var(--dim)}
+.spin{display:inline-block;width:11px;height:11px;border:2px solid var(--warn);
+  border-top-color:transparent;border-radius:50%;animation:rot 1s linear infinite;flex:none}
+@keyframes rot{to{transform:rotate(360deg)}}
+
+/* tab bar */
+#tabbar{position:fixed;bottom:0;left:0;right:0;z-index:30;
+  background:rgba(13,17,23,.94);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+  border-top:1px solid var(--line);display:flex;
+  padding-bottom:env(safe-area-inset-bottom)}
+#tabbar button{flex:1;background:none;border:none;color:var(--dim);font-size:11px;
+  padding:8px 0 7px;cursor:pointer}
+#tabbar button .ic{display:block;font-size:20px;margin-bottom:1px}
+#tabbar button.on{color:var(--acc)}
+
+/* misc */
+.empty{text-align:center;color:var(--dim);padding:40px 20px;font-size:14px}
+.empty .big{font-size:34px;margin-bottom:8px}
+.morebtn{display:block;margin:12px auto;background:var(--card);border:1px solid var(--line);
+  color:var(--acc);border-radius:10px;padding:9px 26px;font-size:13.5px}
+.morebtn:active{background:var(--card2)}
+.err{background:rgba(248,81,73,.1);border:1px solid var(--err);color:var(--err);
+  border-radius:10px;padding:8px 12px;margin:10px 0;font-size:13px}
+
+/* pairing (from dsh-remote) */
+#pair{position:fixed;inset:0;z-index:100;background:var(--bg);display:none;
+  flex-direction:column;align-items:center;justify-content:center;padding:30px;text-align:center}
+#pair h2{font-size:20px;margin:0 0 6px}
+#pair p{color:var(--dim);font-size:13px;margin:0 0 22px}
+#pin{width:200px;background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:13px;font-size:26px;text-align:center;color:var(--tx);letter-spacing:8px;outline:none}
+#pin:focus{border-color:var(--acc)}
+#pairGo{margin-top:16px;background:var(--user);border:none;color:#fff;border-radius:12px;
+  padding:12px 46px;font-size:16px;font-weight:600}
+#pairErr{color:var(--err);font-size:13px;margin-top:12px;min-height:18px}
+</style>
+</head>
+<body>
+
+<header id="hdr">
+  <div class="logo">opencode<span class="dot">.</span></div>
+  <div class="sub" id="hdrsub">连接中…</div>
+  <div class="sp"></div>
+  <button class="iconbtn" id="btnrefresh">⟳</button>
+</header>
+
+<div id="view"></div>
+
+<nav id="tabbar">
+  <button data-t="live" class="on"><span class="ic">◉</span>运行</button>
+  <button data-t="history"><span class="ic">☰</span>历史</button>
+</nav>
+
+<div id="pair">
+  <h2>连接到 ZBook</h2>
+  <p>输入公司电脑上 iOS 桥日志里显示的 PIN<br>(dsh_ios_bridge.log: "PIN for pairing")</p>
+  <input id="pin" type="tel" inputmode="numeric" maxlength="8" placeholder="PIN">
+  <button id="pairGo">配 对</button>
+  <div id="pairErr"></div>
+</div>
+
+<script>
+/* ================================================================
+   opencode remote viewer - Ably relay build (2026-12-01)
+   Same UI as oc_remote/app.html; the api() layer rides the iOS
+   bridge's "oc" request kind (pairToken auth) instead of direct
+   HTTP with Basic credentials. Deployed to GitHub Pages.
+   ================================================================ */
+const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
+const CH_REQ = "dsh-ios-req";
+const MY_BUILD = "build 2026-12-01T15:30";
+const BUILD_STAMP = "build 2026-12-01T15:30";
+
+const store = {
+  get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
+  set pairToken(v){ v ? localStorage.setItem("dsh_pair", v) : localStorage.removeItem("dsh_pair"); },
+  get ablyToken(){ return localStorage.getItem("dsh_ably") || ""; },
+  set ablyToken(v){ v ? localStorage.setItem("dsh_ably", v) : localStorage.removeItem("dsh_ably"); },
+  get respChannel(){ return localStorage.getItem("dsh_resp_ch") || ""; },
+  set respChannel(v){ v ? localStorage.setItem("dsh_resp_ch", v) : localStorage.removeItem("dsh_resp_ch"); },
+};
+
+const $ = id => document.getElementById(id);
+
+/* ---------------- ably REST + SSE (same pattern as dsh-remote) ------------- */
+let ablyCred = () => "Basic " + btoa(ABLY_KEY);
+async function ablyRest(method, path, body, timeout = 25000) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeout);
+  try {
+    const r = await fetch("https://rest.ably.io" + path, {
+      method, signal: ctl.signal,
+      headers: { "Authorization": ablyCred(), "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await r.text();
+    let j = null; try { j = JSON.parse(text); } catch (e) {}
+    return { status: r.status, ok: r.ok, json: j, text };
+  } finally { clearTimeout(timer); }
+}
+
+/* reply-waiter registry (requests are paired with replies by id) */
+const replyWaiters = {};
+function waitReply(reqId, timeoutMs = 25000) {
+  return new Promise(resolve => {
+    replyWaiters[reqId] = { resolve };
+    setTimeout(() => { if (replyWaiters[reqId]) { delete replyWaiters[reqId]; resolve(null); } }, timeoutMs);
+  });
+}
+
+/* SSE subscription to the response channel: 1 delivery per message,
+   no history re-reads (Ably quota). Last-Event-ID resume via URL. */
+let sseSource = null, seenSerials = new Set();
+function handleSseData(text) {
+  try {
+    const env = JSON.parse(text);
+    const msgs = Array.isArray(env.messages) ? env.messages : [env];
+    for (const m of msgs) {
+      if (!m || m.serial === null || seenSerials.has(m.serial)) continue;
+      seenSerials.add(m.serial);
+      if (seenSerials.size > 3000) seenSerials = new Set([...seenSerials].slice(-1500));
+      let d; try { d = JSON.parse(m.data); } catch (e) { continue; }
+      const w = replyWaiters[d.id];
+      if (w) { delete replyWaiters[d.id]; w.resolve(d); }
+    }
+  } catch (e) { /* malformed envelope */ }
+}
+function startSse() {
+  stopSse();
+  const ch = store.respChannel;
+  if (!ch) return;
+  const q = new URLSearchParams({ channels: ch, v: "1.2" });
+  if (store.ablyToken) q.set("accessToken", store.ablyToken);
+  sseSource = new EventSource(`https://realtime.ably.io/sse?${q}`);
+  sseSource.onopen = () => { $("hdrsub").textContent = "已连接"; };
+  sseSource.onmessage = ev => handleSseData(ev.data);
+  sseSource.onerror = () => {
+    stopSse();
+    $("hdrsub").textContent = "重连中…";
+    setTimeout(() => { startSse(); }, 3000);
+  };
+}
+function stopSse() {
+  if (sseSource) { try { sseSource.close(); } catch (e) {} sseSource = null; }
+}
+
+/* one oc request through the bridge */
+async function ocCall(path, timeoutMs = 30000) {
+  const id = "oc-" + crypto.randomUUID();
+  const p = waitReply(id, timeoutMs);
+  const r = await ablyRest("POST", `/channels/${CH_REQ}/messages`,
+    [{ name: "m", data: JSON.stringify({ id, kind: "oc", pairToken: store.pairToken, path }) }]);
+  if (!r.ok) {
+    // publish may still have gone through; wait for the reply anyway
+    const reply = await p;
+    if (reply) return reply;
+    throw new Error("ably publish failed " + r.status);
+  }
+  const reply = await p;
+  if (!reply) throw new Error("timeout (bridge offline?)");
+  if (reply.ok === false && reply.relogin) { unpair(); throw new Error("re-pair needed"); }
+  return reply;
+}
+
+/* the api() the UI uses - routes through the bridge */
+function api(path) {
+  return ocCall(path).then(reply => {
+    if (!reply.ok) throw new Error(reply.error || ("bridge http " + reply.status));
+    return JSON.parse(reply.body);
+  });
+}
+
+/* ---------------- pairing (same flow as dsh-remote) ---------------- */
+function unpair() {
+  store.pairToken = ""; store.ablyToken = ""; store.respChannel = "";
+  location.reload();
+}
+async function pollChannelFor(ch, match, timeoutMs) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    try {
+      const q = new URLSearchParams({ limit: "20", direction: "backwards" });
+      const r = await ablyRest("GET", `/channels/${ch}/messages?${q}`);
+      if (r.ok && Array.isArray(r.json)) {
+        for (const m of r.json.slice().reverse()) {
+          let d; try { d = JSON.parse(m.data); } catch (e) { continue; }
+          if (match(d)) return d;
+        }
+      }
+    } catch (e) {}
+    await new Promise(res => setTimeout(res, 1200));
+  }
+  return null;
+}
+async function doPair(pin) {
+  const nonce = crypto.getRandomValues(new Uint8Array(16)).reduce(
+    (s, b) => s + b.toString(16).padStart(2, "0"), "");
+  const pairCh = `dsh-ios-pair-${nonce}`;
+  const id = "pair-" + crypto.randomUUID();
+  ablyCred = () => "Basic " + btoa(ABLY_KEY);
+  const r = await ablyRest("POST", `/channels/${CH_REQ}/messages`,
+    [{ name: "m", data: JSON.stringify({ id, kind: "pair", pin, nonce }) }]);
+  if (!r.ok) throw new Error("publish failed " + r.status);
+  const resp = await pollChannelFor(pairCh, m => m.id === id, 20000);
+  if (resp && resp.ok && resp.pairToken) {
+    store.pairToken = resp.pairToken;
+    store.ablyToken = resp.ablyToken || "";
+    if (resp.respChannel) store.respChannel = resp.respChannel;
+    return true;
+  }
+  if (resp && resp.ok === false) throw new Error(resp.error || "wrong pin");
+  throw new Error("pairing timeout");
+}
+async function verifyPairing() {
+  if (!store.pairToken) return false;
+  const nonce = crypto.getRandomValues(new Uint8Array(16)).reduce(
+    (s, b) => s + b.toString(16).padStart(2, "0"), "");
+  const pairCh = `dsh-ios-pair-${nonce}`;
+  const id = "verify-" + crypto.randomUUID();
+  ablyCred = () => "Basic " + btoa(ABLY_KEY);
+  try {
+    const r = await ablyRest("POST", `/channels/${CH_REQ}/messages`,
+      [{ name: "m", data: JSON.stringify({ id, kind: "ping", pairToken: store.pairToken, nonce }) }]);
+    if (!r.ok) return false;
+    const resp = await pollChannelFor(pairCh, m => m.id === id, 20000);
+    if (resp && resp.ok === false) { return false; }
+    if (resp && resp.ok) {
+      if (resp.ablyToken) store.ablyToken = resp.ablyToken;
+      if (resp.respChannel) store.respChannel = resp.respChannel;
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+/* ---------------- helpers (from the original app.html) ---------------- */
+function esc(s){
+  return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;")
+    .replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+function mdSeg(s){
+  var t=esc(s);
+  t=t.replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>");
+  t=t.replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<i>$2</i>");
+  t=t.replace(/`([^`\n]+)`/g,"<code>$1</code>");
+  t=t.replace(/^###\s+(.+)$/gm,"<b>$1</b>");
+  t=t.replace(/^##\s+(.+)$/gm,"<b>$1</b>");
+  t=t.replace(/^#\s+(.+)$/gm,"<b>$1</b>");
+  t=t.replace(/^\s*[-*]\s+/gm,"• ");
+  t=t.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
+  return t;
+}
+function md(src){
+  var out="", parts=String(src).split(/```/);
+  for(var i=0;i<parts.length;i++){
+    if(i%2===1){
+      out += "<pre class='code'><code>"+esc(parts[i].replace(/^[a-zA-Z0-9_+-]*\r?\n/,""))+"</code></pre>";
+    }else{
+      out += mdSeg(parts[i]);
+    }
+  }
+  return out;
+}
+function fmtTok(n){
+  n = n||0;
+  if(n>=1e9) return (n/1e9).toFixed(1)+"G";
+  if(n>=1e6) return (n/1e6).toFixed(1)+"M";
+  if(n>=1e3) return (n/1e3).toFixed(0)+"k";
+  return ""+n;
+}
+function fmtDur(ms){
+  if(ms<0) ms=0;
+  var s=Math.floor(ms/1000);
+  if(s<60) return s+" 秒";
+  var m=Math.floor(s/60);
+  if(m<60) return m+" 分钟";
+  var h=Math.floor(m/60);
+  if(h<24) return h+" 小时 "+(m%60)+" 分";
+  return Math.floor(h/24)+" 天";
+}
+function ago(ts){
+  if(!ts) return "—";
+  return fmtDur(Date.now()-ts)+"前";
+}
+function fmtClock(ts){
+  if(!ts) return "—";
+  var d=new Date(ts);
+  return ("0"+d.getHours()).slice(-2)+":"+("0"+d.getMinutes()).slice(-2);
+}
+function fmtDate(ts){
+  if(!ts) return "—";
+  var d=new Date(ts), now=new Date();
+  function p(n){return ("0"+n).slice(-2);}
+  var day=d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate());
+  if(d.toDateString()===now.toDateString()) return "今天 "+p(d.getHours())+":"+p(d.getMinutes());
+  return day;
+}
+
+/* ---------------- live view ---------------- */
+var liveTimer=null;
+function startLivePolling(){
+  stopTimers();
+  liveTimer=setInterval(function(){
+    if(document.visibilityState!=="visible") return;
+    if(location.hash.indexOf("#/session/")===0) return;
+    loadLive(false);
+  },15000);
+}
+function stopTimers(){
+  if(liveTimer){clearInterval(liveTimer);liveTimer=null;}
+  if(sessTimer){clearInterval(sessTimer);sessTimer=null;}
+}
+
+function loadLive(showSpinner){
+  if(showSpinner) view.innerHTML="<div class='empty'><div class='big'>◌</div>加载中…</div>";
+  return api("/api/overview").then(function(d){
+    $("#hdrsub").textContent="更新于 "+fmtClock(d.now)+" · 15s 自动刷新";
+    var h="";
+    var st=d.stats;
+    h+="<div class='chips'>"
+      +"<span class='chip'>运行中 <b>"+st.running+"</b></span>"
+      +"<span class='chip'>今日会话 <b>"+st.today+"</b></span>"
+      +"<span class='chip'>总会话 <b>"+st.sessions+"</b></span></div>";
+
+    if(d.running.length===0){
+      h+="<div class='empty'><div class='big'>💤</div>当前没有正在运行的 session</div>";
+    }else{
+      h+="<div class='sec'>正在运行</div>";
+      d.running.forEach(function(s){ h+=runCard(s); });
+    }
+
+    if(d.recent.length){
+      h+="<div class='sec'>最近活动</div>";
+      d.recent.forEach(function(s){ h+=histRow(s); });
+    }
+    view.innerHTML=h;
+  }).catch(function(e){
+    if(e.message!=="re-pair needed")
+      view.innerHTML="<div class='empty'>加载失败："+esc(e.message)+"<br><br><button class='morebtn' onclick='loadLive(true)'>重试</button></div>";
+  });
+}
+
+function runCard(s){
+  var h="<div class='card"+(s.stale?" stale":"")+"' onclick=\"location.hash='#/session/"+s.id+"'\">";
+  h+="<div class='top'><span class='pulse'></span><div class='ttl'>"+esc(s.title)+"</div></div>";
+  h+="<div class='meta'>"+esc(s.model)+" · "+s.nmsgs+" 条消息 · "+ago(s.t_updated);
+  if(s.dir) h+=" · "+esc(s.dir.replace(/^C:\/Users\/fby1pga\/?/,"~"));
+  h+="</div>";
+  if(s.cur_tool){
+    h+="<div class='tool'>▶ "+esc(s.cur_tool.name)+" "+esc(s.cur_tool.summary||"")+"</div>";
+  }
+  if(s.last_text){
+    h+="<div class='last'>"+esc(s.last_text)+"</div>";
+  }
+  h+="</div>";
+  return h;
+}
+
+function histRow(s){
+  return "<div class='hrow' onclick=\"location.hash='#/session/"+s.id+"'\">"
+    +"<div class='t'><div class='ttl'>"+esc(s.title)+"</div>"
+    +"<div class='meta'>"+esc(s.model)+" · "+fmtDate(s.t_updated)+" · "+s.nmsgs+" 条</div></div>"
+    +"<div class='tok'>↓"+fmtTok(s.tin)+"<br>↑"+fmtTok(s.tout)+"</div></div>";
+}
+
+/* ---------------- history view ---------------- */
+var histOffset=0, histQ="", histTotal=0;
+function loadHistory(showSpinner){
+  if(showSpinner){ view.innerHTML="<div class='empty'><div class='big'>◌</div>加载中…</div>"; histOffset=0; }
+  return api("/api/sessions?limit=30&offset="+histOffset+"&q="+encodeURIComponent(histQ)).then(function(d){
+    histTotal=d.total;
+    var h="";
+    if(histOffset===0){
+      h+="<div class='search'><input id='sq' placeholder='搜索标题 / 目录…' value='"+esc(histQ)+"'>"
+        +"<button onclick='searchGo()'>搜索</button></div>";
+    }
+    if(!d.items.length && histOffset===0){
+      h+="<div class='empty'><div class='big'>🔍</div>没有匹配的会话</div>";
+    }else{
+      h+="<div class='sec'>全部会话 ("+d.total+")</div>";
+      d.items.forEach(function(s){ h+=histRow(s); });
+      if(histOffset+d.items.length<d.total){
+        h+="<button class='morebtn' onclick='moreHistory()'>加载更多</button>";
+      }
+    }
+    if(histOffset===0) view.innerHTML=h;
+    else view.insertAdjacentHTML("beforeend",h.replace(/^[\s\S]*?<\/div><div class='sec'>/,"<div class='sec'>"));
+    var sq=$("sq");
+    if(sq){ sq.addEventListener("keydown",function(e){ if(e.key==="Enter") searchGo(); }); }
+  }).catch(function(e){
+    if(e.message!=="re-pair needed")
+      view.innerHTML="<div class='empty'>加载失败："+esc(e.message)+"</div>";
+  });
+}
+function searchGo(){ histQ=$("sq").value.trim(); loadHistory(true); }
+function moreHistory(){ histOffset+=30; loadHistory(false); }
+
+/* ---------------- session detail ---------------- */
+var sess=null, sessTimer=null;
+function loadSession(id,mode){
+  return api("/api/session/"+encodeURIComponent(id)+"?tail=120&offset="+(mode==="more"?(sess?sess.offset:0):0))
+    .then(function(d){
+      if(mode==="open"){ sess={id:id,data:d,offset:d.messages.length}; }
+      else if(mode==="more" && sess){
+        sess.data.messages=d.messages.concat(sess.data.messages);
+        sess.offset+=d.messages.length;
+      }
+      renderSession();
+    }).catch(function(e){
+      if(e.message!=="re-pair needed")
+        view.innerHTML="<div class='empty'>加载失败："+esc(e.message)+"</div>";
+    });
+}
+function renderSession(){
+  var d=sess.data, info=d.info;
+  var h="<div class='card' style='cursor:default;margin-bottom:14px'>"
+    +"<div class='top'>"+(info.running?"<span class='pulse'></span>":"")
+    +"<div class='ttl'>"+esc(info.title)+"</div></div>"
+    +"<div class='meta'>"+esc(info.model)+" · "+info.nmsgs+" 条 · "+fmtDate(info.t_created);
+  if(info.running) h+=" · <span style='color:var(--ok)'>运行中</span>";
+  h+="</div></div>";
+
+  d.messages.forEach(function(m){
+    if(m.role==="user"){
+      h+="<div class='bub bub-user'>"+md(m.text||"(空)")+"</div>";
+    }else{
+      (m.parts||[]).forEach(function(p){
+        if(p.type==="reasoning"){
+          h+="<details class='rea'><summary>💭 思考过程</summary><div class='body'><pre>"+esc(p.text)+"</pre></div></details>";
+        }else if(p.type==="text"){
+          h+="<div class='bub bub-bot'>"+md(p.text)+"</div>";
+        }else if(p.type==="tool"){
+          var st = p.status==="running" ? "<span class='spin'></span><span class='st st-run'>运行中</span>"
+                 : p.status==="error" ? "<span class='st st-error'>✗ 出错</span>"
+                 : p.status==="completed" ? "<span class='st st-completed'>✓</span>"
+                 : "<span class='st st-unknown'>"+esc(p.status)+"</span>";
+          h+="<details class='tool'><summary>"+st+"<span class='tname'>"+esc(p.name)+"</span>"
+            +"<span class='tsum'>"+esc(p.summary||"")+"</span></summary><div class='body'>";
+          if(p.error) h+="<div style='color:var(--err);margin-bottom:6px'>"+esc(p.error)+"</div>";
+          if(p.output) h+="<pre>"+esc(p.output)+"</pre>";
+          else h+="<div style='color:var(--dim)'>(无输出)</div>";
+          h+="</div></details>";
+        }
+      });
+    }
+  });
+  h+="</div>";
+  if(d.has_more){
+    h+="<button class='morebtn' onclick='loadSession(\""+sess.id+"\",\"more\")'>加载更早消息</button>";
+  }
+  view.innerHTML=h;
+  window.__viewScroll = true;
+}
+function watchRunningSession(){
+  if(sessTimer){clearInterval(sessTimer);sessTimer=null;}
+  sessTimer=setInterval(function(){
+    if(document.visibilityState!=="visible") return;
+    if(location.hash.indexOf("#/session/"+sess.id)!==0){ stopTimers(); return; }
+    api("/api/session/"+encodeURIComponent(sess.id)+"?tail=120&offset=0").then(function(d){
+      var prevTotal = sess.data ? sess.data.total : -1;
+      sess.data=d; sess.offset=d.messages.length;
+      if(d.total!==prevTotal || d.info.running){
+        var scrollY=window.scrollY;
+        renderSession();
+        window.scrollTo(0,scrollY);
+      }
+    }).catch(function(){});
+  },12000);
+}
+
+/* ---------------- router ---------------- */
+function setTab(t){
+  var btns=document.querySelectorAll("#tabbar button");
+  btns.forEach(function(b){ b.classList.toggle("on",b.dataset.t===t); });
+}
+var view;
+function router(){
+  if(!store.pairToken) return;   // not paired yet
+  stopTimers();
+  var h=location.hash||"#/live";
+  window.scrollTo(0,0);
+  if(h.indexOf("#/session/")===0){
+    var id=decodeURIComponent(h.slice(10));
+    setTab("");
+    loadSession(id,"open").then(function(){
+      if(sess&&sess.data&&sess.data.info.running) watchRunningSession();
+    });
+  }else if(h==="#/history"){
+    setTab("history");
+    loadHistory(true);
+  }else{
+    setTab("live");
+    loadLive(true);
+    startLivePolling();
+  }
+}
+window.addEventListener("hashchange",router);
+document.querySelectorAll("#tabbar button").forEach(function(b){
+  b.addEventListener("click",function(){ location.hash="#/"+b.dataset.t; });
+});
+$("#btnrefresh").addEventListener("click",function(){ router(); });
+document.addEventListener("visibilitychange",function(){
+  if(document.visibilityState==="visible"){ stopSse(); startSse(); router(); }
+});
+
+/* auto-update (same as dsh-remote) */
+(async function updateWatch() {
+  const check = async () => {
+    try {
+      const r = await fetch(location.href, { cache: "no-store" });
+      if (!r.ok) return;
+      const t = await r.text();
+      const m = t.match(/build 20\d\d-[0-9T:-]+/);
+      if (m && m[0] !== MY_BUILD) location.reload();
+    } catch (e) {}
+  };
+  setInterval(check, 5 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") check();
+  });
+})();
+
+/* ---------------- boot ---------------- */
+async function boot() {
+  view = $("view");
+  if (!store.pairToken) { $("pair").style.display = "flex"; return; }
+  const ok = await verifyPairing();
+  if (!ok) { $("pair").style.display = "flex"; return; }
+  $("pair").style.display = "none";
+  startSse();
+  router();
+}
+async function pairGo() {
+  const pin = $("pin").value.trim();
+  $("pairErr").textContent = "";
+  if (!pin) { $("pairErr").textContent = "请输入 PIN"; return; }
+  try {
+    const ok = await doPair(pin);
+    if (ok) { $("pair").style.display = "none"; startSse(); router(); }
+  } catch (e) {
+    $("pairErr").textContent = e.message || "配对失败";
+  }
+}
+$("pairGo").addEventListener("click", pairGo);
+$("pin").addEventListener("keydown", function(e){ if(e.key==="Enter") pairGo(); });
+boot();
+</script>
+</body>
+</html>
