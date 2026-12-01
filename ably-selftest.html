@@ -1,0 +1,81 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ably 连通性测试</title></head>
+<body style="font:14px -apple-system,sans-serif;padding:16px;background:#0d1117;color:#e6edf3">
+<h3>iOS Safari - Ably 连通性自检</h3>
+<pre id="out" style="white-space:pre-wrap;word-break:break-all;font:12px ui-monospace,monospace;background:#161b22;padding:12px;border-radius:8px;min-height:200px"></pre>
+<script>
+const out = document.getElementById("out");
+function log(s) { out.textContent += s + "\n"; }
+const KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
+const CH_REQ = "dsh-ios-req";
+const resp_ch = localStorage.getItem("dsh_resp_ch") || "";
+const ablyTok = localStorage.getItem("dsh_ably") || "";
+const pairTok = localStorage.getItem("dsh_pair") || "";
+log("localStorage: pair=" + (pairTok ? "有" : "无") + " ably=" + (ablyTok ? "有(len" + ablyTok.length + ")" : "无") + " ch=" + (resp_ch || "无"));
+
+(async () => {
+  // 1) plain REST reachability
+  try {
+    const r = await fetch("https://rest.ably.io/time", { headers: { "Authorization": "Basic " + btoa(KEY) } });
+    log("1. rest.ably.io 可达: HTTP " + r.status);
+  } catch (e) { log("1. rest.ably.io 失败: " + e.message); }
+
+  // 2) publish a test request on dsh-ios-req
+  const id = "selftest-" + Date.now();
+  try {
+    const r = await fetch("https://rest.ably.io/channels/" + CH_REQ + "/messages", {
+      method: "POST",
+      headers: { "Authorization": "Basic " + btoa(KEY), "Content-Type": "application/json" },
+      body: JSON.stringify([{ name: "m", data: JSON.stringify({ id, kind: "ping", pairToken: pairTok }) }])
+    });
+    log("2. 发布 ping: HTTP " + r.status);
+  } catch (e) { log("2. 发布失败: " + e.message); }
+
+  // 3) EventSource on the resp channel (like the real page)
+  if (!resp_ch) { log("3. 跳过: 无 respChannel (未配对)"); return; }
+  let opened = false, gotMsg = false, gotReply = false;
+  const q = new URLSearchParams({ channels: resp_ch, v: "1.2" });
+  if (ablyTok) q.set("accessToken", ablyTok);
+  let es;
+  try {
+    es = new EventSource("https://realtime.ably.io/sse?" + q);
+    es.onopen = () => { opened = true; log("3. SSE open (realtime.ably.io)"); };
+    es.onmessage = ev => {
+      if (!gotMsg) { gotMsg = true; log("4. SSE 收到消息: " + (ev.data || "").slice(0, 80)); }
+      try {
+        const env = JSON.parse(ev.data);
+        const msgs = env.messages || [env];
+        for (const m of msgs) {
+          let d; try { d = JSON.parse(m.data); } catch (e) { continue; }
+          if (d && d.id === id) { gotReply = true; log("5. ping 回复经 SSE 到达! ok=" + d.ok + " 新token=" + (d.ablyToken ? "有" : "无")); }
+        }
+      } catch (e) {}
+    };
+    es.onerror = () => { if (!opened) log("3. SSE 连接失败 (onerror, 未 open)"); };
+  } catch (e) { log("3. EventSource 构造失败: " + e.message); }
+
+  // re-publish now that SSE is listening
+  try {
+    const r = await fetch("https://rest.ably.io/channels/" + CH_REQ + "/messages", {
+      method: "POST",
+      headers: { "Authorization": "Basic " + btoa(KEY), "Content-Type": "application/json" },
+      body: JSON.stringify([{ name: "m", data: JSON.stringify({ id: id + "x", kind: "ping", pairToken: pairTok }) }])
+    });
+    log("6. 二次发布: HTTP " + r.status);
+  } catch (e) { log("6. 二次发布失败: " + e.message); }
+
+  setTimeout(() => {
+    log("---");
+    log("结论: SSE open=" + opened + " 收到消息=" + gotMsg + " 收到回复=" + gotReply);
+    log("如果 SSE open=false: 手机到 realtime.ably.io 的长连接被拦");
+    log("如果 open=true 但收到消息=false: 订阅了但没推送 (token/权限)");
+    log("如果收到回复=false: 回复未达 (桥/token 问题)");
+    try { es.close(); } catch (e) {}
+  }, 15000);
+})();
+</script>
+</body>
+</html>
