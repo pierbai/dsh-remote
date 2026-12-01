@@ -150,12 +150,17 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 
 <header id="hdr">
   <div class="logo">opencode<span class="dot">.</span></div>
-  <div class="sub" id="hdrsub">build 2026-12-01T16:20</div>
+  <div class="sub" id="hdrsub">build 2026-12-01T16:35</div>
   <div class="sp"></div>
   <button class="iconbtn" id="btnrefresh">⟳</button>
 </header>
 
 <div id="view"></div>
+
+<div id="diagbar" style="display:none;position:fixed;bottom:calc(64px + env(safe-area-inset-bottom));
+  left:8px;right:8px;z-index:40;background:#1c2129;border:1px solid #262d36;border-radius:8px;
+  padding:6px 10px;font:10px ui-monospace,monospace;color:#8b949e;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis"></div>
 
 <nav id="tabbar">
   <button data-t="live" class="on"><span class="ic">◉</span>运行</button>
@@ -179,8 +184,8 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
    ================================================================ */
 const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
 const CH_REQ = "dsh-ios-req";
-const MY_BUILD = "build 2026-12-01T16:20";
-const BUILD_STAMP = "build 2026-12-01T16:20";
+const MY_BUILD = "build 2026-12-01T16:35";
+const BUILD_STAMP = "build 2026-12-01T16:35";
 
 const store = {
   get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
@@ -291,6 +296,7 @@ async function ocCall(path, timeoutMs = 30000) {
 function api(path) {
   return ocCall(path).then(reply => {
     if (!reply.ok) throw new Error(reply.error || ("bridge http " + reply.status));
+    dlog("api ok: " + path + " (" + (reply.body || "").length + "B)");
     return JSON.parse(reply.body);
   });
 }
@@ -447,8 +453,10 @@ function stopTimers(){
 }
 
 function loadLive(showSpinner){
+  dlog("loadLive start");
   if(showSpinner) view.innerHTML="<div class='empty'><div class='big'>◌</div>加载中…</div>";
   return api("/api/overview").then(function(d){
+    dlog("loadLive got data, rendering");
     $("#hdrsub").textContent="更新于 "+fmtClock(d.now)+" · 15s 自动刷新";
     var h="";
     var st=d.stats;
@@ -662,10 +670,17 @@ function dlog(msg) {
   const t = new Date().toTimeString().slice(0, 8);
   diagLog.push(`[${t}] ${msg}`);
   if (diagLog.length > 60) diagLog.shift();
-  try { console.log(msg); } catch (e) {}
+  try {
+    console.log(msg);
+    const el = document.getElementById("diagbar");
+    if (el) {
+      el.textContent = msg;   // live last-line ticker
+      el.style.display = "block";
+    }
+  } catch (e) {}
 }
 let logoTaps = 0, logoTimer = null;
-document.addEventListener("DOMContentLoaded", () => {
+{
   const logo = document.querySelector("#hdr .logo");
   if (logo) logo.addEventListener("click", () => {
     logoTaps++;
@@ -677,7 +692,7 @@ document.addEventListener("DOMContentLoaded", () => {
         + esc(diagLog.join("\n")) + "</pre>";
     }
   });
-});
+}
 
 window.onerror = function(msg, src, line) {
   dlog("JS错误: " + msg + " @" + line);
