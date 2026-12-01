@@ -7,6 +7,30 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>opencode (remote)</title>
+<script>
+/* phase/error reporter — runs BEFORE everything else */
+function __p(s) {
+  var d = null;
+  try { d = document.getElementById("__phases"); } catch (e) {}
+  if (!d) {
+    d = document.createElement("div");
+    d.id = "__phases";
+    d.style.cssText = "position:fixed;top:56px;left:4px;right:4px;z-index:999;" +
+      "background:rgba(0,0,0,.92);color:#3fb950;font:11px ui-monospace,monospace;" +
+      "padding:8px;white-space:pre-wrap;word-break:break-all;border-radius:8px";
+    (document.body || document.documentElement).appendChild(d);
+  }
+  d.textContent += s + "\n";
+}
+window.onerror = function(m, f, l, c) {
+  __p("!! ERROR: " + m + " @" + (l || "?") + ":" + (c || "?"));
+  try { var h = document.getElementById("hdrsub"); if (h) { h.textContent = "JS错误 @" + l; h.style.color = "#f85149"; } } catch (e) {}
+  return false;
+};
+window.addEventListener("unhandledrejection", function(e) {
+  __p("!! REJECT: " + ((e.reason && e.reason.message) || e.reason));
+});
+</script>
 <style>
 :root{
   --bg:#0d1117; --card:#161b22; --card2:#1c2129; --line:#262d36;
@@ -150,7 +174,7 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 
 <header id="hdr">
   <div class="logo">opencode<span class="dot">.</span></div>
-  <div class="sub" id="hdrsub">build 2026-12-01T16:35</div>
+  <div class="sub" id="hdrsub">build 2026-12-01T16:50</div>
   <div class="sp"></div>
   <button class="iconbtn" id="btnrefresh">⟳</button>
 </header>
@@ -176,6 +200,7 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 </div>
 
 <script>
+__p("main script parsed (build 16:50)");
 /* ================================================================
    opencode remote viewer - Ably relay build (2026-12-01)
    Same UI as oc_remote/app.html; the api() layer rides the iOS
@@ -184,8 +209,8 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
    ================================================================ */
 const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
 const CH_REQ = "dsh-ios-req";
-const MY_BUILD = "build 2026-12-01T16:35";
-const BUILD_STAMP = "build 2026-12-01T16:35";
+const MY_BUILD = "build 2026-12-01T16:50";
+const BUILD_STAMP = "build 2026-12-01T16:50";
 
 const store = {
   get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
@@ -705,6 +730,7 @@ window.addEventListener("unhandledrejection", function(ev) {
 });
 
 async function boot() {
+  __p("boot() 开始");
   view = $("view");
   dlog("boot: pairToken=" + (store.pairToken ? "有" : "无") +
        " ablyToken=" + (store.ablyToken ? "有" : "无") +
@@ -730,6 +756,7 @@ async function boot() {
   $("hdrsub").textContent = "连接 SSE…";
   startSse();
   dlog("router开始");
+  __p("进入 router");
   router();
 }
 async function pairGo() {
