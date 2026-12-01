@@ -150,7 +150,7 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 
 <header id="hdr">
   <div class="logo">opencode<span class="dot">.</span></div>
-  <div class="sub" id="hdrsub">build 2026-12-01T16:05</div>
+  <div class="sub" id="hdrsub">build 2026-12-01T16:20</div>
   <div class="sp"></div>
   <button class="iconbtn" id="btnrefresh">⟳</button>
 </header>
@@ -179,8 +179,8 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
    ================================================================ */
 const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
 const CH_REQ = "dsh-ios-req";
-const MY_BUILD = "build 2026-12-01T16:05";
-const BUILD_STAMP = "build 2026-12-01T16:05";
+const MY_BUILD = "build 2026-12-01T16:20";
+const BUILD_STAMP = "build 2026-12-01T16:20";
 
 const store = {
   get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
@@ -221,15 +221,20 @@ function waitReply(reqId, timeoutMs = 25000) {
 
 /* SSE subscription to the response channel: 1 delivery per message,
    no history re-reads (Ably quota). Last-Event-ID resume via URL. */
-let sseSource = null, seenSerials = new Set();
+let sseSource = null, seenIds = new Set();
 function handleSseData(text) {
   try {
     const env = JSON.parse(text);
+    // envelope is either a batch {"messages":[...]} or a single message object
     const msgs = Array.isArray(env.messages) ? env.messages : [env];
     for (const m of msgs) {
-      if (!m || m.serial === null || seenSerials.has(m.serial)) continue;
-      seenSerials.add(m.serial);
-      if (seenSerials.size > 3000) seenSerials = new Set([...seenSerials].slice(-1500));
+      if (!m) continue;
+      // dedupe by message id (the SSE envelope carries no serial field)
+      const mid = m.id || (m.timestamp ? m.channel + ":" + m.timestamp : null);
+      if (!mid) continue;
+      if (seenIds.has(mid)) continue;
+      seenIds.add(mid);
+      if (seenIds.size > 3000) seenIds = new Set([...seenIds].slice(-1500));
       let d; try { d = JSON.parse(m.data); } catch (e) { continue; }
       const w = replyWaiters[d.id];
       if (w) { delete replyWaiters[d.id]; w.resolve(d); }
