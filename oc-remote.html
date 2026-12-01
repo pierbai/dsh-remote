@@ -8,27 +8,14 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>opencode (remote)</title>
 <script>
-/* phase/error reporter — runs BEFORE everything else */
-function __p(s) {
-  var d = null;
-  try { d = document.getElementById("__phases"); } catch (e) {}
-  if (!d) {
-    d = document.createElement("div");
-    d.id = "__phases";
-    d.style.cssText = "position:fixed;top:56px;left:4px;right:4px;z-index:999;" +
-      "background:rgba(0,0,0,.92);color:#3fb950;font:11px ui-monospace,monospace;" +
-      "padding:8px;white-space:pre-wrap;word-break:break-all;border-radius:8px";
-    (document.body || document.documentElement).appendChild(d);
-  }
-  d.textContent += s + "\n";
-}
+/* error reporter — silent unless something breaks (shows in the header) */
 window.onerror = function(m, f, l, c) {
-  __p("!! ERROR: " + m + " @" + (l || "?") + ":" + (c || "?"));
-  try { var h = document.getElementById("hdrsub"); if (h) { h.textContent = "JS错误 @" + l; h.style.color = "#f85149"; } } catch (e) {}
+  try { var h = document.getElementById("hdrsub"); if (h) { h.textContent = "JS错误: " + m + " @" + (l || "?"); h.style.color = "#f85149"; } } catch (e) {}
   return false;
 };
 window.addEventListener("unhandledrejection", function(e) {
-  __p("!! REJECT: " + ((e.reason && e.reason.message) || e.reason));
+  try { var h = document.getElementById("hdrsub");
+    if (h) { h.textContent = "错误: " + ((e.reason && e.reason.message) || e.reason); h.style.color = "#f85149"; } } catch (er) {}
 });
 </script>
 <style>
@@ -174,17 +161,12 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 
 <header id="hdr">
   <div class="logo">opencode<span class="dot">.</span></div>
-  <div class="sub" id="hdrsub">build 2026-12-01T16:45</div>
+  <div class="sub" id="hdrsub">build 2026-12-01T17:00</div>
   <div class="sp"></div>
   <button class="iconbtn" id="btnrefresh">⟳</button>
 </header>
 
 <div id="view"></div>
-
-<div id="diagbar" style="display:none;position:fixed;bottom:calc(64px + env(safe-area-inset-bottom));
-  left:8px;right:8px;z-index:40;background:#1c2129;border:1px solid #262d36;border-radius:8px;
-  padding:6px 10px;font:10px ui-monospace,monospace;color:#8b949e;white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis"></div>
 
 <nav id="tabbar">
   <button data-t="live" class="on"><span class="ic">◉</span>运行</button>
@@ -200,7 +182,6 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 </div>
 
 <script>
-__p("main script parsed (build 16:50)");
 /* ================================================================
    opencode remote viewer - Ably relay build (2026-12-01)
    Same UI as oc_remote/app.html; the api() layer rides the iOS
@@ -209,8 +190,8 @@ __p("main script parsed (build 16:50)");
    ================================================================ */
 const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
 const CH_REQ = "dsh-ios-req";
-const MY_BUILD = "build 2026-12-01T16:45";
-const BUILD_STAMP = "build 2026-12-01T16:45";
+const MY_BUILD = "build 2026-12-01T17:00";
+const BUILD_STAMP = "build 2026-12-01T17:00";
 
 const store = {
   get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
@@ -707,20 +688,12 @@ document.addEventListener("visibilitychange",function(){
 })();
 
 /* ---------------- boot ---------------- */
-/* field diagnostics: keep a rolling log, show on triple-tap of the logo */
+/* hidden debug log: triple-tap the logo to view (console.log otherwise) */
 const diagLog = [];
 function dlog(msg) {
-  const t = new Date().toTimeString().slice(0, 8);
-  diagLog.push(`[${t}] ${msg}`);
-  if (diagLog.length > 60) diagLog.shift();
-  try {
-    console.log(msg);
-    const el = document.getElementById("diagbar");
-    if (el) {
-      el.textContent = msg;   // live last-line ticker
-      el.style.display = "block";
-    }
-  } catch (e) {}
+  diagLog.push(`[${new Date().toTimeString().slice(0, 8)}] ${msg}`);
+  if (diagLog.length > 80) diagLog.shift();
+  try { console.log(msg); } catch (e) {}
 }
 let logoTaps = 0, logoTimer = null;
 {
@@ -737,18 +710,7 @@ let logoTaps = 0, logoTimer = null;
   });
 }
 
-window.onerror = function(msg, src, line) {
-  dlog("JS错误: " + msg + " @" + line);
-  try { $("hdrsub").textContent = "JS错误: " + msg; $("hdrsub").style.color = "var(--err)"; } catch (e) {}
-};
-window.addEventListener("unhandledrejection", function(ev) {
-  const m = ev.reason && ev.reason.message || String(ev.reason);
-  dlog("异步错误: " + m);
-  try { $("hdrsub").textContent = "异步错误: " + m; $("hdrsub").style.color = "var(--err)"; } catch (e) {}
-});
-
 async function boot() {
-  __p("boot() 开始");
   view = $("view");
   dlog("boot: pairToken=" + (store.pairToken ? "有" : "无") +
        " ablyToken=" + (store.ablyToken ? "有" : "无") +
@@ -774,7 +736,6 @@ async function boot() {
   $("hdrsub").textContent = "连接 SSE…";
   startSse();
   dlog("router开始");
-  __p("进入 router");
   router();
 }
 async function pairGo() {
