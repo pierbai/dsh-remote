@@ -174,7 +174,7 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 
 <header id="hdr">
   <div class="logo">opencode<span class="dot">.</span></div>
-  <div class="sub" id="hdrsub">build 2026-12-01T17:20</div>
+  <div class="sub" id="hdrsub">build 2026-12-01T16:45</div>
   <div class="sp"></div>
   <button class="iconbtn" id="btnrefresh">⟳</button>
 </header>
@@ -209,8 +209,8 @@ __p("main script parsed (build 16:50)");
    ================================================================ */
 const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
 const CH_REQ = "dsh-ios-req";
-const MY_BUILD = "build 2026-12-01T17:20";
-const BUILD_STAMP = "build 2026-12-01T17:20";
+const MY_BUILD = "build 2026-12-01T16:45";
+const BUILD_STAMP = "build 2026-12-01T16:45";
 
 const store = {
   get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
@@ -252,6 +252,7 @@ function waitReply(reqId, timeoutMs = 25000) {
 /* SSE subscription to the response channel: 1 delivery per message,
    no history re-reads (Ably quota). Last-Event-ID resume via URL. */
 let sseSource = null, seenIds = new Set();
+const ocChunks = {};   // rid -> {n, parts: {i: data}}
 function handleSseData(text) {
   try {
     const env = JSON.parse(text);
@@ -266,10 +267,27 @@ function handleSseData(text) {
       seenIds.add(mid);
       if (seenIds.size > 3000) seenIds = new Set([...seenIds].slice(-1500));
       let d; try { d = JSON.parse(m.data); } catch (e) { continue; }
-      const w = replyWaiters[d.id];
-      if (w) { delete replyWaiters[d.id]; w.resolve(d); }
+      deliverReply(d);
     }
   } catch (e) { /* malformed envelope */ }
+}
+function deliverReply(d) {
+  if (d && d.__ocv2) {
+    // chunked oc response: accumulate until complete, then parse the
+    // concatenated JSON text (bridge chunks plain text, no compression)
+    const slot = ocChunks[d.id] = ocChunks[d.id] || {n: d.n, parts: {}};
+    slot.parts[d.i] = d.d || "";
+    if (Object.keys(slot.parts).length < slot.n) return;
+    const full = Object.keys(slot.parts).sort((a, b) => a - b)
+      .map(k => slot.parts[k]).join("");
+    delete ocChunks[d.id];
+    try {
+      deliverReply(JSON.parse(full));
+    } catch (e) { dlog("chunk reassembly parse error: " + e.message); }
+    return;
+  }
+  const w = replyWaiters[d.id];
+  if (w) { delete replyWaiters[d.id]; w.resolve(d); }
 }
 function startSse() {
   stopSse();
@@ -566,7 +584,7 @@ function moreHistory(){ histOffset+=30; loadHistory(false); }
 /* ---------------- session detail ---------------- */
 var sess=null, sessTimer=null;
 function loadSession(id,mode){
-  return api("/api/session/"+encodeURIComponent(id)+"?tail=120&offset="+(mode==="more"?(sess?sess.offset:0):0))
+  return api("/api/session/"+encodeURIComponent(id)+"?tail=60&offset="+(mode==="more"?(sess?sess.offset:0):0))
     .then(function(d){
       if(mode==="open"){ sess={id:id,data:d,offset:d.messages.length}; }
       else if(mode==="more" && sess){
@@ -624,7 +642,7 @@ function watchRunningSession(){
   sessTimer=setInterval(function(){
     if(document.visibilityState!=="visible") return;
     if(location.hash.indexOf("#/session/"+sess.id)!==0){ stopTimers(); return; }
-    api("/api/session/"+encodeURIComponent(sess.id)+"?tail=120&offset=0").then(function(d){
+    api("/api/session/"+encodeURIComponent(sess.id)+"?tail=60&offset=0").then(function(d){
       var prevTotal = sess.data ? sess.data.total : -1;
       sess.data=d; sess.offset=d.messages.length;
       if(d.total!==prevTotal || d.info.running){
