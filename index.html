@@ -300,7 +300,7 @@
   <button id="pairBtn">配对</button>
   <div id="pairErr"></div>
   <div id="diag" style="font:11px/1.7 ui-monospace,monospace;color:var(--dimmer);text-align:left;margin-top:8px"></div>
-  <div style="position:fixed;bottom:8px;right:12px;font:10px ui-monospace,monospace;color:var(--dimmer);z-index:50" id="buildStamp">build 2026-12-01T10:15</div>
+  <div style="position:fixed;bottom:8px;right:12px;font:10px ui-monospace,monospace;color:var(--dimmer);z-index:50" id="buildStamp">build 2026-12-01T14:10</div>
 </div>
 
 <!-- app shell -->
@@ -1043,10 +1043,11 @@ async function sendPrompt() {
   if (sid) payload.sessionId = sid;
   let r = await bridgeCall("prompt", payload);
   if ((!r || !r.ok) && localBase === null) {
-    // Ably-mode timeout: the poll loop may have died from an iOS suspend.
-    // Restart it and re-check once — the ack may already be sitting on the
+    // Ably-mode timeout: the SSE stream may have died from an iOS suspend.
+    // Rebuild it and re-check once — the ack may already be sitting on the
     // channel, or the task may already be running on the ZBook.
-    dlog("prompt reply missed; restarting poll and re-checking");
+    dlog("prompt reply missed; rebuilding SSE stream and re-checking");
+    if (sseSource) { try { sseSource.close(); } catch (e) {} sseSource = null; }
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     startPolling();
     await new Promise(res => setTimeout(res, 3000));
@@ -1452,7 +1453,12 @@ $("newChatBtn").onclick = () => {
 function ensurePollAlive() {
   if ($("shell").style.display !== "flex") return;   // not in app yet
   if (store.pairToken && !localBase) {
-    if (!pollTimer) startPolling();
+    // SSE mode: the stream is alive as long as sseSource exists and the
+    // browser hasn't errored it (onerror closes and nulls it). Restarting a
+    // HEALTHY stream here would tear down and reopen it every 10s — the
+    // exact bug that made turns hang and reads spike (2026-12-01).
+    const sseAlive = sseSource && sseSource.readyState !== 2;
+    if (!pollTimer && !sseAlive) startPolling();
   }
   // iOS may kill timers without firing visibilitychange (webview memory
   // squeeze); re-arm the sync loop whenever a turn is live but its
@@ -1461,6 +1467,9 @@ function ensurePollAlive() {
 }
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
+    // iOS suspended the page: the SSE stream is dead by now. Tear it down
+    // cleanly so ensurePollAlive/startPolling can rebuild it fresh.
+    if (sseSource) { try { sseSource.close(); } catch (e) {} sseSource = null; }
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     ensurePollAlive();
     // restart the sync loop after an iOS suspension (was `view === "detail"`
@@ -1476,7 +1485,7 @@ setInterval(() => { ensurePollAlive(); }, 10000);
 // auto-update check: fetch our own page source; when the deployed build
 // stamp changes, reload so the iPhone never runs a stale cached build
 (async function updateWatch() {
-  const MY_BUILD = "build 2026-12-01T10:15";
+  const MY_BUILD = "build 2026-12-01T14:10";
   const check = async () => {
     try {
       const r = await fetch(location.href, { cache: "no-store" });
