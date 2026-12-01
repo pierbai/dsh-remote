@@ -150,7 +150,7 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 
 <header id="hdr">
   <div class="logo">opencode<span class="dot">.</span></div>
-  <div class="sub" id="hdrsub">build 2026-12-01T15:40 · 诊断版</div>
+  <div class="sub" id="hdrsub">build 2026-12-01T15:55</div>
   <div class="sp"></div>
   <button class="iconbtn" id="btnrefresh">⟳</button>
 </header>
@@ -179,8 +179,8 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
    ================================================================ */
 const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
 const CH_REQ = "dsh-ios-req";
-const MY_BUILD = "build 2026-12-01T15:40";
-const BUILD_STAMP = "build 2026-12-01T15:40";
+const MY_BUILD = "build 2026-12-01T15:55";
+const BUILD_STAMP = "build 2026-12-01T15:55";
 
 const store = {
   get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
@@ -249,7 +249,12 @@ function startSse() {
   sseSource.onerror = () => {
     stopSse();
     $("hdrsub").textContent = "重连中…";
-    setTimeout(() => { startSse(); }, 3000);
+    // the ably token may have expired (1h TTL); re-verify (which mints a
+    // fresh token via the bridge) before reconnecting the stream
+    setTimeout(async () => {
+      try { await verifyPairing(); } catch (e) {}
+      if (store.respChannel) startSse();
+    }, 2500);
   };
 }
 function stopSse() {
@@ -325,23 +330,33 @@ async function doPair(pin) {
 }
 async function verifyPairing() {
   if (!store.pairToken) return false;
-  const nonce = crypto.getRandomValues(new Uint8Array(16)).reduce(
-    (s, b) => s + b.toString(16).padStart(2, "0"), "");
-  const pairCh = `dsh-ios-pair-${nonce}`;
-  const id = "verify-" + crypto.randomUUID();
+  // Ping WITHOUT a nonce: the reply comes back on CH_RESP and is delivered
+  // through the SSE stream (already open). This avoids the slow nonce-
+  // channel polling round trip entirely.
   ablyCred = () => "Basic " + btoa(ABLY_KEY);
+  // make sure the SSE stream is up so the reply can reach us
+  if (!sseSource) startSse();
+  const id = "verify-" + crypto.randomUUID();
+  const p = waitReply(id, 20000);
   try {
     const r = await ablyRest("POST", `/channels/${CH_REQ}/messages`,
-      [{ name: "m", data: JSON.stringify({ id, kind: "ping", pairToken: store.pairToken, nonce }) }]);
+      [{ name: "m", data: JSON.stringify({ id, kind: "ping", pairToken: store.pairToken }) }]);
     if (!r.ok) return false;
-    const resp = await pollChannelFor(pairCh, m => m.id === id, 20000);
-    if (resp && resp.ok === false) { return false; }
-    if (resp && resp.ok) {
-      if (resp.ablyToken) store.ablyToken = resp.ablyToken;
-      if (resp.respChannel) store.respChannel = resp.respChannel;
-      return true;
-    }
-  } catch (e) {}
+  } catch (e) { return false; }
+  const resp = await p;
+  if (resp && resp.ok) {
+    if (resp.ablyToken) store.ablyToken = resp.ablyToken;
+    if (resp.respChannel) store.respChannel = resp.respChannel;
+    ablyCred = () => "Bearer " + store.ablyToken;
+    return true;
+  }
+  if (resp && resp.ok === false && resp.relogin) return false;
+  // timeout: pairing state unknown - trust the stored token for this boot
+  // (the bridge rejects bad tokens on every request anyway)
+  if (resp === null) {
+    ablyCred = () => "Bearer " + store.ablyToken;
+    return store.respChannel ? true : false;
+  }
   return false;
 }
 
