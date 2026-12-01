@@ -161,7 +161,7 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 
 <header id="hdr">
   <div class="logo">opencode<span class="dot">.</span></div>
-  <div class="sub" id="hdrsub">build 2026-12-01T17:00</div>
+  <div class="sub" id="hdrsub">build 2026-12-01T21:40</div>
   <div class="sp"></div>
   <button class="iconbtn" id="btnrefresh">⟳</button>
 </header>
@@ -190,8 +190,8 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
    ================================================================ */
 const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
 const CH_REQ = "dsh-ios-req";
-const MY_BUILD = "build 2026-12-01T17:00";
-const BUILD_STAMP = "build 2026-12-01T17:00";
+const MY_BUILD = "build 2026-12-01T21:40";
+const BUILD_STAMP = "build 2026-12-01T21:40";
 
 const store = {
   get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
@@ -368,33 +368,29 @@ async function doPair(pin) {
 }
 async function verifyPairing() {
   if (!store.pairToken) return false;
-  // Ping WITHOUT a nonce: the reply comes back on CH_RESP and is delivered
-  // through the SSE stream (already open). This avoids the slow nonce-
-  // channel polling round trip entirely.
   ablyCred = () => "Basic " + btoa(ABLY_KEY);
-  // make sure the SSE stream is up so the reply can reach us
-  if (!sseSource) startSse();
+  // Ping WITH a per-attempt nonce: the bridge replies on the one-time
+  // channel dsh-ios-pair-<nonce>, readable with the master key. This
+  // escapes the expired-ablyToken deadlock: with a dead SSE (token
+  // expired after ~1h away) the verify reply used to be swallowed
+  // forever, so the fresh token minted by the bridge never reached the
+  // page and the app looped on "重连中…" (fixed 2026-12-01 21:40).
+  const nonce = crypto.getRandomValues(new Uint8Array(16)).reduce(
+    (s, b) => s + b.toString(16).padStart(2, "0"), "");
+  const pairCh = `dsh-ios-pair-${nonce}`;
   const id = "verify-" + crypto.randomUUID();
-  const p = waitReply(id, 20000);
   try {
-    const r = await ablyRest("POST", `/channels/${CH_REQ}/messages`,
-      [{ name: "m", data: JSON.stringify({ id, kind: "ping", pairToken: store.pairToken }) }]);
-    if (!r.ok) return false;
-  } catch (e) { return false; }
-  const resp = await p;
+    await ablyRest("POST", `/channels/${CH_REQ}/messages`,
+      [{ name: "m", data: JSON.stringify({ id, kind: "ping", pairToken: store.pairToken, nonce }) }]);
+  } catch (e) { /* publish may still have gone through; poll anyway */ }
+  const resp = await pollChannelFor(pairCh, m => m.id === id, 25000);
   if (resp && resp.ok) {
     if (resp.ablyToken) store.ablyToken = resp.ablyToken;
     if (resp.respChannel) store.respChannel = resp.respChannel;
     ablyCred = () => "Bearer " + store.ablyToken;
     return true;
   }
-  if (resp && resp.ok === false && resp.relogin) return false;
-  // timeout: pairing state unknown - trust the stored token for this boot
-  // (the bridge rejects bad tokens on every request anyway)
-  if (resp === null) {
-    ablyCred = () => "Bearer " + store.ablyToken;
-    return store.respChannel ? true : false;
-  }
+  if (resp && resp.ok === false && resp.relogin) { unpair(); return false; }
   return false;
 }
 
