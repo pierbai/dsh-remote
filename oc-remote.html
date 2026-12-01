@@ -150,7 +150,7 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 
 <header id="hdr">
   <div class="logo">opencode<span class="dot">.</span></div>
-  <div class="sub" id="hdrsub">build 2026-12-01T15:55</div>
+  <div class="sub" id="hdrsub">build 2026-12-01T16:05</div>
   <div class="sp"></div>
   <button class="iconbtn" id="btnrefresh">⟳</button>
 </header>
@@ -179,8 +179,8 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
    ================================================================ */
 const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
 const CH_REQ = "dsh-ios-req";
-const MY_BUILD = "build 2026-12-01T15:55";
-const BUILD_STAMP = "build 2026-12-01T15:55";
+const MY_BUILD = "build 2026-12-01T16:05";
+const BUILD_STAMP = "build 2026-12-01T16:05";
 
 const store = {
   get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
@@ -244,9 +244,10 @@ function startSse() {
   const q = new URLSearchParams({ channels: ch, v: "1.2" });
   if (store.ablyToken) q.set("accessToken", store.ablyToken);
   sseSource = new EventSource(`https://realtime.ably.io/sse?${q}`);
-  sseSource.onopen = () => { $("hdrsub").textContent = "已连接"; };
-  sseSource.onmessage = ev => handleSseData(ev.data);
+  sseSource.onopen = () => { dlog("SSE open"); $("hdrsub").textContent = "已连接"; };
+  sseSource.onmessage = ev => { dlog("SSE msg " + (ev.data || "").slice(0, 60)); handleSseData(ev.data); };
   sseSource.onerror = () => {
+    dlog("SSE error");
     stopSse();
     $("hdrsub").textContent = "重连中…";
     // the ably token may have expired (1h TTL); re-verify (which mints a
@@ -264,9 +265,11 @@ function stopSse() {
 /* one oc request through the bridge */
 async function ocCall(path, timeoutMs = 30000) {
   const id = "oc-" + crypto.randomUUID();
+  dlog("ocCall " + path);
   const p = waitReply(id, timeoutMs);
   const r = await ablyRest("POST", `/channels/${CH_REQ}/messages`,
     [{ name: "m", data: JSON.stringify({ id, kind: "oc", pairToken: store.pairToken, path }) }]);
+  dlog("ocCall publish " + r.status);
   if (!r.ok) {
     // publish may still have gone through; wait for the reply anyway
     const reply = await p;
@@ -648,33 +651,56 @@ document.addEventListener("visibilitychange",function(){
 })();
 
 /* ---------------- boot ---------------- */
-/* surface any JS error on-screen so field debugging is possible */
+/* field diagnostics: keep a rolling log, show on triple-tap of the logo */
+const diagLog = [];
+function dlog(msg) {
+  const t = new Date().toTimeString().slice(0, 8);
+  diagLog.push(`[${t}] ${msg}`);
+  if (diagLog.length > 60) diagLog.shift();
+  try { console.log(msg); } catch (e) {}
+}
+let logoTaps = 0, logoTimer = null;
+document.addEventListener("DOMContentLoaded", () => {
+  const logo = document.querySelector("#hdr .logo");
+  if (logo) logo.addEventListener("click", () => {
+    logoTaps++;
+    clearTimeout(logoTimer);
+    logoTimer = setTimeout(() => { logoTaps = 0; }, 900);
+    if (logoTaps >= 3) {
+      logoTaps = 0;
+      $("view").innerHTML = "<pre style='padding:14px;font:11px var(--mono);white-space:pre-wrap;word-break:break-all'>"
+        + esc(diagLog.join("\n")) + "</pre>";
+    }
+  });
+});
+
 window.onerror = function(msg, src, line) {
-  try {
-    $("hdrsub").textContent = "JS错误: " + msg + " @" + line;
-    $("hdrsub").style.color = "var(--err)";
-  } catch (e) {}
+  dlog("JS错误: " + msg + " @" + line);
+  try { $("hdrsub").textContent = "JS错误: " + msg; $("hdrsub").style.color = "var(--err)"; } catch (e) {}
 };
 window.addEventListener("unhandledrejection", function(ev) {
-  try {
-    $("hdrsub").textContent = "异步错误: " + (ev.reason && ev.reason.message || ev.reason);
-    $("hdrsub").style.color = "var(--err)";
-  } catch (e) {}
+  const m = ev.reason && ev.reason.message || String(ev.reason);
+  dlog("异步错误: " + m);
+  try { $("hdrsub").textContent = "异步错误: " + m; $("hdrsub").style.color = "var(--err)"; } catch (e) {}
 });
 
 async function boot() {
   view = $("view");
-  $("hdrsub").textContent = "验证配对…";
+  dlog("boot: pairToken=" + (store.pairToken ? "有" : "无") +
+       " ablyToken=" + (store.ablyToken ? "有" : "无") +
+       " respChannel=" + (store.respChannel || "无"));
   if (!store.pairToken) { $("pair").style.display = "flex"; $("hdrsub").textContent = "未配对"; return; }
   $("hdrsub").textContent = "配对验证中…";
   let ok = false;
   try {
     ok = await verifyPairing();
   } catch (e) {
+    dlog("verify异常: " + (e.message || e));
     $("hdrsub").textContent = "验证异常: " + (e.message || e);
     $("pair").style.display = "flex";
     return;
   }
+  dlog("verify结果: " + ok);
   if (!ok) {
     $("hdrsub").textContent = "配对失效，请重新配对";
     $("pair").style.display = "flex";
@@ -683,6 +709,7 @@ async function boot() {
   $("pair").style.display = "none";
   $("hdrsub").textContent = "连接 SSE…";
   startSse();
+  dlog("router开始");
   router();
 }
 async function pairGo() {
