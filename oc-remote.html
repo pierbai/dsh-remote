@@ -28,7 +28,7 @@ window.addEventListener("unhandledrejection", function(e) {
 html,body{margin:0;padding:0;background:var(--bg);color:var(--tx);
   font:15px/1.55 -apple-system,"SF Pro Text","PingFang SC",system-ui,sans-serif;
   overscroll-behavior-y:none}
-body{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+body{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
 a{color:var(--acc)}
 
 /* header */
@@ -155,13 +155,37 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 #pairGo{margin-top:16px;background:var(--user);border:none;color:#fff;border-radius:12px;
   padding:12px 46px;font-size:16px;font-weight:600}
 #pairErr{color:var(--err);font-size:13px;margin-top:12px;min-height:18px}
+
+/* composer (prompt input, from oc_remote v2) */
+#composer{position:fixed;left:0;right:0;bottom:calc(56px + env(safe-area-inset-bottom));
+  z-index:25;padding:8px 10px 6px;background:rgba(13,17,23,.95);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-top:1px solid var(--line)}
+#composer .crow{display:flex;gap:8px;align-items:flex-end;max-width:760px;margin:0 auto}
+#composer textarea{flex:1;background:var(--card);border:1px solid var(--line);color:var(--tx);
+  border-radius:14px;padding:9px 12px;font:15px/1.4 inherit;outline:none;resize:none;
+  max-height:120px;min-height:37px}
+#composer textarea:focus{border-color:var(--acc)}
+#composer .send{background:var(--user);color:#fff;border:none;border-radius:50%;
+  width:37px;height:37px;font-size:17px;flex:none;cursor:pointer}
+#composer .send:disabled{opacity:.4}
+#composer .hint{max-width:760px;margin:4px auto 0;color:var(--dim);font-size:11px}
+#composer .send.busy{animation:rot 1s linear infinite}
+#composer .stopbtn{background:none;border:1px solid var(--err);color:var(--err);
+  border-radius:50%;width:37px;height:37px;font-size:15px;flex:none;cursor:pointer;display:none}
+
+/* toast */
+#toast{position:fixed;top:calc(env(safe-area-inset-top) + 60px);left:50%;transform:translateX(-50%);
+  background:var(--card2);border:1px solid var(--line);color:var(--tx);border-radius:10px;
+  padding:8px 16px;font-size:13px;z-index:200;opacity:0;transition:opacity .25s;pointer-events:none}
+#toast.show{opacity:1}
+#toast.err{border-color:var(--err);color:var(--err)}
 </style>
 </head>
 <body>
 
 <header id="hdr">
   <div class="logo">opencode<span class="dot">.</span></div>
-  <div class="sub" id="hdrsub">build 2026-12-01T21:40</div>
+  <div class="sub" id="hdrsub">build 2026-12-02T09:40</div>
   <div class="sp"></div>
   <button class="iconbtn" id="btnrefresh">⟳</button>
 </header>
@@ -171,7 +195,19 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 <nav id="tabbar">
   <button data-t="live" class="on"><span class="ic">◉</span>运行</button>
   <button data-t="history"><span class="ic">☰</span>历史</button>
+  <button id="tabnew"><span class="ic">✏️</span>新会话</button>
 </nav>
+
+<div id="composer" hidden>
+  <div class="crow">
+    <button class="stopbtn" id="cstop" title="中断运行">✕</button>
+    <textarea id="ctext" rows="1" placeholder="发送消息…"></textarea>
+    <button class="send" id="csend">➤</button>
+  </div>
+  <div class="hint" id="chint"></div>
+</div>
+
+<div id="toast"></div>
 
 <div id="pair">
   <h2>连接到 ZBook</h2>
@@ -190,8 +226,8 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
    ================================================================ */
 const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
 const CH_REQ = "dsh-ios-req";
-const MY_BUILD = "build 2026-12-01T21:40";
-const BUILD_STAMP = "build 2026-12-01T21:40";
+const MY_BUILD = "build 2026-12-02T09:40";
+const BUILD_STAMP = "build 2026-12-02T09:40";
 
 const store = {
   get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
@@ -297,12 +333,14 @@ function stopSse() {
 }
 
 /* one oc request through the bridge */
-async function ocCall(path, timeoutMs = 30000) {
+async function ocCall(path, opts, timeoutMs = 30000) {
+  opts = opts || {};
   const id = "oc-" + crypto.randomUUID();
-  dlog("ocCall " + path);
+  dlog("ocCall " + (opts.method || "GET") + " " + path);
   const p = waitReply(id, timeoutMs);
   const r = await ablyRest("POST", `/channels/${CH_REQ}/messages`,
-    [{ name: "m", data: JSON.stringify({ id, kind: "oc", pairToken: store.pairToken, path }) }]);
+    [{ name: "m", data: JSON.stringify({ id, kind: "oc", pairToken: store.pairToken, path,
+        method: opts.method, body: opts.body }) }]);
   dlog("ocCall publish " + r.status);
   if (!r.ok) {
     // publish may still have gone through; wait for the reply anyway
@@ -368,29 +406,33 @@ async function doPair(pin) {
 }
 async function verifyPairing() {
   if (!store.pairToken) return false;
+  // Ping WITHOUT a nonce: the reply comes back on CH_RESP and is delivered
+  // through the SSE stream (already open). This avoids the slow nonce-
+  // channel polling round trip entirely.
   ablyCred = () => "Basic " + btoa(ABLY_KEY);
-  // Ping WITH a per-attempt nonce: the bridge replies on the one-time
-  // channel dsh-ios-pair-<nonce>, readable with the master key. This
-  // escapes the expired-ablyToken deadlock: with a dead SSE (token
-  // expired after ~1h away) the verify reply used to be swallowed
-  // forever, so the fresh token minted by the bridge never reached the
-  // page and the app looped on "重连中…" (fixed 2026-12-01 21:40).
-  const nonce = crypto.getRandomValues(new Uint8Array(16)).reduce(
-    (s, b) => s + b.toString(16).padStart(2, "0"), "");
-  const pairCh = `dsh-ios-pair-${nonce}`;
+  // make sure the SSE stream is up so the reply can reach us
+  if (!sseSource) startSse();
   const id = "verify-" + crypto.randomUUID();
+  const p = waitReply(id, 20000);
   try {
-    await ablyRest("POST", `/channels/${CH_REQ}/messages`,
-      [{ name: "m", data: JSON.stringify({ id, kind: "ping", pairToken: store.pairToken, nonce }) }]);
-  } catch (e) { /* publish may still have gone through; poll anyway */ }
-  const resp = await pollChannelFor(pairCh, m => m.id === id, 25000);
+    const r = await ablyRest("POST", `/channels/${CH_REQ}/messages`,
+      [{ name: "m", data: JSON.stringify({ id, kind: "ping", pairToken: store.pairToken }) }]);
+    if (!r.ok) return false;
+  } catch (e) { return false; }
+  const resp = await p;
   if (resp && resp.ok) {
     if (resp.ablyToken) store.ablyToken = resp.ablyToken;
     if (resp.respChannel) store.respChannel = resp.respChannel;
     ablyCred = () => "Bearer " + store.ablyToken;
     return true;
   }
-  if (resp && resp.ok === false && resp.relogin) { unpair(); return false; }
+  if (resp && resp.ok === false && resp.relogin) return false;
+  // timeout: pairing state unknown - trust the stored token for this boot
+  // (the bridge rejects bad tokens on every request anyway)
+  if (resp === null) {
+    ablyCred = () => "Bearer " + store.ablyToken;
+    return store.respChannel ? true : false;
+  }
   return false;
 }
 
@@ -622,6 +664,7 @@ function watchRunningSession(){
     api("/api/session/"+encodeURIComponent(sess.id)+"?tail=60&offset=0").then(function(d){
       var prevTotal = sess.data ? sess.data.total : -1;
       sess.data=d; sess.offset=d.messages.length;
+      updateComposer(d.info);
       if(d.total!==prevTotal || d.info.running){
         var scrollY=window.scrollY;
         renderSession();
@@ -631,7 +674,84 @@ function watchRunningSession(){
   },12000);
 }
 
-/* ---------------- router ---------------- */
+/* ---------------- composer (prompt sending, ported from oc_remote v2) ---- */
+var sending=false;
+function toast(msg,isErr){
+  var t=$("toast");
+  t.textContent=msg;
+  t.classList.toggle("err",!!isErr);
+  t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t=setTimeout(function(){ t.classList.remove("show"); },2200);
+}
+function postApi(path,body){
+  return ocCall(path,{method:"POST",body:body}).then(function(reply){
+    if(!reply.ok) throw new Error(reply.error||("bridge http "+reply.status));
+    return JSON.parse(reply.body||"{}");
+  });
+}
+function updateComposer(info){
+  var c=$("composer");
+  if(!c){ return; }
+  c.hidden=false;
+  var hint=$("chint");
+  var stopBtn=$("cstop");
+  if(info&&info.running){
+    hint.textContent="会话运行中：发送将作为 steer 指令插入当前任务";
+    if(stopBtn) stopBtn.style.display="block";
+  }else{
+    hint.textContent=info&&info.engine===1?"v1 headless 会话，远程发送可能不生效":"发送后自动开始运行 · 模型 "+(info?info.model:"");
+    if(stopBtn) stopBtn.style.display="none";
+  }
+}
+function hideComposer(){ var c=$("composer"); if(c) c.hidden=true; }
+function autosize(t){
+  t.style.height="auto";
+  t.style.height=Math.min(120,t.scrollHeight)+"px";
+}
+var ct=$("ctext");
+if(ct){
+  ct.addEventListener("input",function(){ autosize(ct); });
+}
+$("csend").addEventListener("click",doSend);
+$("cstop").addEventListener("click",function(){
+  if(!sess||!sess.id) return;
+  postApi("/api/cmd/session/"+encodeURIComponent(sess.id)+"/interrupt",{}).then(function(){
+    toast("已中断");
+  }).catch(function(e){ toast("中断失败："+e.message,true); });
+});
+$("tabnew").addEventListener("click",newSession);
+function doSend(){
+  if(sending) return;
+  var txt=(ct&&ct.value||"").trim();
+  if(!txt||!sess||!sess.id){ return; }
+  sending=true;
+  var btn=$("csend");
+  btn.classList.add("busy");
+  postApi("/api/cmd/session/"+encodeURIComponent(sess.id)+"/send",{text:txt}).then(function(){
+    if(ct) ct.value="";
+    if(ct) autosize(ct);
+    toast("已发送");
+    loadSession(sess.id,"open").then(function(){
+      if(sess&&sess.data&&sess.data.info.running) watchRunningSession();
+    });
+  }).catch(function(e){
+    toast("发送失败："+e.message,true);
+  }).finally(function(){
+    sending=false;
+    btn.classList.remove("busy");
+  });
+}
+function newSession(){
+  if(newSession.busy) return;
+  newSession.busy=true;
+  toast("正在创建新会话…");
+  postApi("/api/cmd/new",{}).then(function(j){
+    if(j&&j.id){ location.hash="#/session/"+j.id; }
+    else toast("创建失败",true);
+  }).catch(function(e){ toast("创建失败："+e.message,true); })
+  .finally(function(){ newSession.busy=false; });
+}
 function setTab(t){
   var btns=document.querySelectorAll("#tabbar button");
   btns.forEach(function(b){ b.classList.toggle("on",b.dataset.t===t); });
@@ -646,19 +766,24 @@ function router(){
     var id=decodeURIComponent(h.slice(10));
     setTab("");
     loadSession(id,"open").then(function(){
-      if(sess&&sess.data&&sess.data.info.running) watchRunningSession();
+      if(sess&&sess.data){
+        updateComposer(sess.data.info);
+        if(sess.data.info.running) watchRunningSession();
+      }
     });
   }else if(h==="#/history"){
     setTab("history");
+    hideComposer();
     loadHistory(true);
   }else{
     setTab("live");
+    hideComposer();
     loadLive(true);
     startLivePolling();
   }
 }
 window.addEventListener("hashchange",router);
-document.querySelectorAll("#tabbar button").forEach(function(b){
+document.querySelectorAll("#tabbar button[data-t]").forEach(function(b){
   b.addEventListener("click",function(){ location.hash="#/"+b.dataset.t; });
 });
 $("btnrefresh").addEventListener("click",function(){ router(); });
