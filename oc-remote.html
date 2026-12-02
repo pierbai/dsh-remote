@@ -179,13 +179,40 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
   padding:8px 16px;font-size:13px;z-index:200;opacity:0;transition:opacity .25s;pointer-events:none}
 #toast.show{opacity:1}
 #toast.err{border-color:var(--err);color:var(--err)}
+/* quiet tool chips: one line, no expander */
+.tchip{display:flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);
+  border-radius:9px;padding:4px 9px;margin:0 0 4px;max-width:92%;
+  font-family:var(--mono);font-size:11px;color:var(--dim)}
+.tchip .tn{color:var(--acc);flex:none}
+.tchip .ts{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tchip .st-error{color:var(--err);flex:none}
+
+/* prompt navigation floats */
+#navfloat{position:fixed;right:10px;bottom:calc(190px + env(safe-area-inset-bottom));z-index:35;
+  display:none;flex-direction:column;gap:10px}
+#navfloat button{width:42px;height:42px;border-radius:50%;border:1px solid var(--line);
+  background:rgba(22,27,34,.92);color:var(--acc);font-size:17px;
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);cursor:pointer}
+#navfloat button:active{background:var(--acc);color:#fff;transform:scale(.92)}
+
+/* global press feedback */
+.card:active,.hrow:active,.morebtn:active,#tabbar button:active,.iconbtn:active,
+#pairGo:active,#csend:active,#cstop:active,#tabnew:active{
+  transform:scale(.97);opacity:.85}
+.card:active{background:var(--card2)}
+.hrow:active{background:var(--card2)}
+#tabbar button:active,#tabnew:active{color:var(--tx)}
+.iconbtn:active{color:var(--tx)}
+#pairGo:active,#csend:active{filter:brightness(1.25)}
+details summary:active{opacity:.7}
+#composer textarea{transition:border-color .15s}
 </style>
 </head>
 <body>
 
 <header id="hdr">
   <div class="logo">opencode<span class="dot">.</span></div>
-  <div class="sub" id="hdrsub">build 2026-12-02T09:40</div>
+  <div class="sub" id="hdrsub">build 2026-12-02T09:50</div>
   <div class="sp"></div>
   <button class="iconbtn" id="btnrefresh">⟳</button>
 </header>
@@ -209,6 +236,11 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
 
 <div id="toast"></div>
 
+<div id="navfloat">
+  <button id="navPrev" title="上一个提问">↑</button>
+  <button id="navNext" title="下一个提问">↓</button>
+</div>
+
 <div id="pair">
   <h2>连接到 ZBook</h2>
   <p>输入公司电脑上 iOS 桥日志里显示的 PIN<br>(dsh_ios_bridge.log: "PIN for pairing")</p>
@@ -226,8 +258,8 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
    ================================================================ */
 const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
 const CH_REQ = "dsh-ios-req";
-const MY_BUILD = "build 2026-12-02T09:40";
-const BUILD_STAMP = "build 2026-12-02T09:40";
+const MY_BUILD = "build 2026-12-02T09:50";
+const BUILD_STAMP = "build 2026-12-02T09:50";
 
 const store = {
   get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
@@ -625,9 +657,14 @@ function renderSession(){
   if(info.running) h+=" · <span style='color:var(--ok)'>运行中</span>";
   h+="</div></div>";
 
+  // load-earlier button at the TOP (earlier messages are above)
+  if(d.has_more){
+    h+="<button class='morebtn' id='moreBtnTop' onclick='loadSession(\""+sess.id+"\",\"more\")'>↑ 加载更早消息</button>";
+  }
+
   d.messages.forEach(function(m){
     if(m.role==="user"){
-      h+="<div class='bub bub-user'>"+md(m.text||"(空)")+"</div>";
+      h+="<div class='bub bub-user pmark'>"+md(m.text||"(空)")+"</div>";
     }else{
       (m.parts||[]).forEach(function(p){
         if(p.type==="reasoning"){
@@ -635,6 +672,15 @@ function renderSession(){
         }else if(p.type==="text"){
           h+="<div class='bub bub-bot'>"+md(p.text)+"</div>";
         }else if(p.type==="tool"){
+          // quiet tools (no output/error fields from the server): one-line chip
+          if(p.output===undefined && !p.error){
+            var stq = p.status==="error" ? "<span class='st st-error'>✗</span>"
+                    : p.status==="running" ? "<span class='spin'></span>"
+                    : p.status==="completed" ? "<span class='st st-completed'>✓</span>" : "";
+            h+="<div class='tchip'>"+stq+"<span class='tn'>"+esc(p.name)+"</span>"
+              +"<span class='ts'>"+esc(p.summary||"")+"</span></div>";
+            return;
+          }
           var st = p.status==="running" ? "<span class='spin'></span><span class='st st-run'>运行中</span>"
                  : p.status==="error" ? "<span class='st st-error'>✗ 出错</span>"
                  : p.status==="completed" ? "<span class='st st-completed'>✓</span>"
@@ -650,12 +696,27 @@ function renderSession(){
     }
   });
   h+="</div>";
-  if(d.has_more){
-    h+="<button class='morebtn' onclick='loadSession(\""+sess.id+"\",\"more\")'>加载更早消息</button>";
-  }
   view.innerHTML=h;
-  window.__viewScroll = true;
+  var nf=$("navfloat");
+  if(nf) nf.style.display="flex";
 }
+/* prompt navigation: jump between user bubbles */
+function jumpPrompt(dir){
+  var marks=document.querySelectorAll(".pmark");
+  if(!marks.length) return;
+  var cur=window.scrollY, best=null;
+  for(var i=0;i<marks.length;i++){
+    var top=marks[i].getBoundingClientRect().top+cur-120;
+    if(dir<0){ // up: nearest mark strictly above current view
+      if(top<cur-10 && (best===null||top>best)) best=top;
+    }else{    // down: nearest mark below current view
+      if(top>cur+10 && (best===null||top<best)) best=top;
+    }
+  }
+  if(best!==null) window.scrollTo({top:best,behavior:"smooth"});
+}
+$("navPrev").addEventListener("click",function(){ jumpPrompt(-1); });
+$("navNext").addEventListener("click",function(){ jumpPrompt(1); });
 function watchRunningSession(){
   if(sessTimer){clearInterval(sessTimer);sessTimer=null;}
   sessTimer=setInterval(function(){
@@ -705,6 +766,7 @@ function updateComposer(info){
   }
 }
 function hideComposer(){ var c=$("composer"); if(c) c.hidden=true; }
+function hideNavfloat(){ var n=$("navfloat"); if(n) n.style.display="none"; }
 function autosize(t){
   t.style.height="auto";
   t.style.height=Math.min(120,t.scrollHeight)+"px";
@@ -774,10 +836,12 @@ function router(){
   }else if(h==="#/history"){
     setTab("history");
     hideComposer();
+    hideNavfloat();
     loadHistory(true);
   }else{
     setTab("live");
     hideComposer();
+    hideNavfloat();
     loadLive(true);
     startLivePolling();
   }
