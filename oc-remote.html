@@ -212,7 +212,7 @@ details summary:active{opacity:.7}
 
 <header id="hdr">
   <div class="logo">opencode<span class="dot">.</span></div>
-  <div class="sub" id="hdrsub">build 2026-12-02T09:50</div>
+  <div class="sub" id="hdrsub">build 2026-12-02T13:40</div>
   <div class="sp"></div>
   <button class="iconbtn" id="btnrefresh">⟳</button>
 </header>
@@ -258,8 +258,8 @@ details summary:active{opacity:.7}
    ================================================================ */
 const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
 const CH_REQ = "dsh-ios-req";
-const MY_BUILD = "build 2026-12-02T09:50";
-const BUILD_STAMP = "build 2026-12-02T09:50";
+const MY_BUILD = "build 2026-12-02T13:40";
+const BUILD_STAMP = "build 2026-12-02T13:40";
 
 const store = {
   get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
@@ -358,21 +358,30 @@ function startSse() {
       try { await verifyPairing(); } catch (e) {}
       if (store.respChannel) startSse();
     }, 2500);
-  };
-}
+  };}
 function stopSse() {
   if (sseSource) { try { sseSource.close(); } catch (e) {} sseSource = null; }
 }
 
-/* one oc request through the bridge */
+/* one oc request through the bridge; self-heals an expired ably token */
 async function ocCall(path, opts, timeoutMs = 30000) {
   opts = opts || {};
   const id = "oc-" + crypto.randomUUID();
   dlog("ocCall " + (opts.method || "GET") + " " + path);
   const p = waitReply(id, timeoutMs);
-  const r = await ablyRest("POST", `/channels/${CH_REQ}/messages`,
+  let r = await ablyRest("POST", `/channels/${CH_REQ}/messages`,
     [{ name: "m", data: JSON.stringify({ id, kind: "oc", pairToken: store.pairToken, path,
         method: opts.method, body: opts.body }) }]);
+  if (r.status === 401) {
+    // restricted token expired -> re-verify (mints a fresh one), retry once
+    dlog("ocCall publish 401, re-verifying");
+    const ok = await verifyPairing();
+    if (ok) {
+      r = await ablyRest("POST", `/channels/${CH_REQ}/messages`,
+        [{ name: "m", data: JSON.stringify({ id, kind: "oc", pairToken: store.pairToken, path,
+            method: opts.method, body: opts.body }) }]);
+    }
+  }
   dlog("ocCall publish " + r.status);
   if (!r.ok) {
     // publish may still have gone through; wait for the reply anyway
@@ -438,20 +447,21 @@ async function doPair(pin) {
 }
 async function verifyPairing() {
   if (!store.pairToken) return false;
-  // Ping WITHOUT a nonce: the reply comes back on CH_RESP and is delivered
-  // through the SSE stream (already open). This avoids the slow nonce-
-  // channel polling round trip entirely.
-  ablyCred = () => "Basic " + btoa(ABLY_KEY);
-  // make sure the SSE stream is up so the reply can reach us
-  if (!sseSource) startSse();
+  // Ping WITHOUT a nonce first: the reply normally arrives via the SSE
+  // stream. But when the ably token just expired the SSE stream is down,
+  // so ALSO register a nonce and poll for the reply on the nonce channel
+  // (REST, no SSE needed) — this breaks the verify/SSE chicken-and-egg.
+  const nonce = crypto.getRandomValues(new Uint8Array(16)).reduce(
+    (s, b) => s + b.toString(16).padStart(2, "0"), "");
+  const pairCh = `dsh-ios-pair-${nonce}`;
   const id = "verify-" + crypto.randomUUID();
-  const p = waitReply(id, 20000);
+  ablyCred = () => "Basic " + btoa(ABLY_KEY);   // Basic: full key, always valid
   try {
     const r = await ablyRest("POST", `/channels/${CH_REQ}/messages`,
-      [{ name: "m", data: JSON.stringify({ id, kind: "ping", pairToken: store.pairToken }) }]);
+      [{ name: "m", data: JSON.stringify({ id, kind: "ping", pairToken: store.pairToken, nonce }) }]);
     if (!r.ok) return false;
   } catch (e) { return false; }
-  const resp = await p;
+  const resp = await pollChannelFor(pairCh, m => m.id === id, 20000);
   if (resp && resp.ok) {
     if (resp.ablyToken) store.ablyToken = resp.ablyToken;
     if (resp.respChannel) store.respChannel = resp.respChannel;
@@ -459,13 +469,7 @@ async function verifyPairing() {
     return true;
   }
   if (resp && resp.ok === false && resp.relogin) return false;
-  // timeout: pairing state unknown - trust the stored token for this boot
-  // (the bridge rejects bad tokens on every request anyway)
-  if (resp === null) {
-    ablyCred = () => "Bearer " + store.ablyToken;
-    return store.respChannel ? true : false;
-  }
-  return false;
+  return false;   // timeout -> caller shows re-pair (NOT a token-trust fallback)
 }
 
 /* ---------------- helpers (from the original app.html) ---------------- */
