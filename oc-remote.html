@@ -195,16 +195,17 @@ details.tool .body pre{margin:0;white-space:pre-wrap;word-break:break-word;
   -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);cursor:pointer}
 #navfloat button:active{background:var(--acc);color:#fff;transform:scale(.92)}
 
-/* global press feedback */
-.card:active,.hrow:active,.morebtn:active,#tabbar button:active,.iconbtn:active,
-#pairGo:active,#csend:active,#cstop:active,#tabnew:active{
-  transform:scale(.97);opacity:.85}
-.card:active{background:var(--card2)}
-.hrow:active{background:var(--card2)}
-#tabbar button:active,#tabnew:active{color:var(--tx)}
-.iconbtn:active{color:var(--tx)}
-#pairGo:active,#csend:active{filter:brightness(1.25)}
-details summary:active{opacity:.7}
+/* global press feedback — obvious colour + scale change */
+.card,.hrow,.morebtn,#tabbar button,#tabnew,.iconbtn,#pairGo,#csend,#cstop,#navfloat button{
+  transition:transform .08s ease,background-color .08s ease,opacity .08s ease,color .08s ease;
+  -webkit-user-select:none;user-select:none}
+.card:active,.hrow:active{background:#26406b;transform:scale(.97);opacity:.9}
+.morebtn:active{background:#26406b;color:#fff;transform:scale(.96)}
+#tabbar button:active,#tabnew:active{color:var(--acc);background:rgba(88,166,255,.12);transform:scale(.94)}
+.iconbtn:active{color:var(--acc);transform:scale(.88)}
+#pairGo:active,#csend:active{filter:brightness(1.4);transform:scale(.92)}
+#cstop:active,#navfloat button:active{background:var(--err);color:#fff;border-color:var(--err);transform:scale(.9)}
+details summary:active{opacity:.55}
 #composer textarea{transition:border-color .15s}
 </style>
 </head>
@@ -212,7 +213,7 @@ details summary:active{opacity:.7}
 
 <header id="hdr">
   <div class="logo">opencode<span class="dot">.</span></div>
-  <div class="sub" id="hdrsub">build 2026-12-02T13:40</div>
+  <div class="sub" id="hdrsub">build 2026-12-02T14:00</div>
   <div class="sp"></div>
   <button class="iconbtn" id="btnrefresh">⟳</button>
 </header>
@@ -258,8 +259,8 @@ details summary:active{opacity:.7}
    ================================================================ */
 const ABLY_KEY = "OqFv1g.0TNSMQ:iYNFmDSogB4GlqqofDf-TZBWF076rCEFzqKV6NYpAd4";
 const CH_REQ = "dsh-ios-req";
-const MY_BUILD = "build 2026-12-02T13:40";
-const BUILD_STAMP = "build 2026-12-02T13:40";
+const MY_BUILD = "build 2026-12-02T14:00";
+const BUILD_STAMP = "build 2026-12-02T14:00";
 
 const store = {
   get pairToken(){ return localStorage.getItem("dsh_pair") || ""; },
@@ -641,12 +642,31 @@ var sess=null, sessTimer=null;
 function loadSession(id,mode){
   return api("/api/session/"+encodeURIComponent(id)+"?tail=60&offset="+(mode==="more"?(sess?sess.offset:0):0))
     .then(function(d){
-      if(mode==="open"){ sess={id:id,data:d,offset:d.messages.length}; }
-      else if(mode==="more" && sess){
+      if(mode==="open"){
+        sess={id:id,data:d,offset:d.messages.length};
+        renderSession();
+        window.scrollTo(0,document.body.scrollHeight);   // default: bottom
+      }else if(mode==="more" && sess){
+        // remember the first message currently at the top of the viewport;
+        // after re-render, scroll so it stays visually in place
+        var firstId=null;
+        var els=document.querySelectorAll("[data-mid]");
+        for(var i=0;i<els.length;i++){
+          if(els[i].getBoundingClientRect().top>=0){ firstId=els[i].dataset.mid; break; }
+        }
+        var prevY=window.scrollY;
         sess.data.messages=d.messages.concat(sess.data.messages);
         sess.offset+=d.messages.length;
+        sess.data.has_more=d.has_more;
+        sess.data.total=d.total;
+        renderSession();
+        var el=document.querySelector('[data-mid="'+(firstId||"")+'"]');
+        if(el){
+          window.scrollTo(0,el.getBoundingClientRect().top+window.scrollY-120);
+        }else{
+          window.scrollTo(0,prevY);   // fallback: stay put
+        }
       }
-      renderSession();
     }).catch(function(e){
       if(e.message!=="re-pair needed")
         view.innerHTML="<div class='empty'>加载失败："+esc(e.message)+"</div>";
@@ -668,22 +688,23 @@ function renderSession(){
 
   d.messages.forEach(function(m){
     if(m.role==="user"){
-      h+="<div class='bub bub-user pmark'>"+md(m.text||"(空)")+"</div>";
-    }else{
+      h+="<div class='bub bub-user pmark' data-mid='"+esc(m.id)+"'>"+md(m.text||"(空)")+"</div>";
+    }else if(m.role==="assistant"){
+      h+="<div data-mid='"+esc(m.id)+"'>";
       (m.parts||[]).forEach(function(p){
         if(p.type==="reasoning"){
           h+="<details class='rea'><summary>💭 思考过程</summary><div class='body'><pre>"+esc(p.text)+"</pre></div></details>";
         }else if(p.type==="text"){
           h+="<div class='bub bub-bot'>"+md(p.text)+"</div>";
         }else if(p.type==="tool"){
-          // quiet tools (no output/error fields from the server): one-line chip
+          // quiet tools (no output/error from the server): completely
+          // hidden — only errors surface as a small red chip
           if(p.output===undefined && !p.error){
-            var stq = p.status==="error" ? "<span class='st st-error'>✗</span>"
-                    : p.status==="running" ? "<span class='spin'></span>"
-                    : p.status==="completed" ? "<span class='st st-completed'>✓</span>" : "";
-            h+="<div class='tchip'>"+stq+"<span class='tn'>"+esc(p.name)+"</span>"
-              +"<span class='ts'>"+esc(p.summary||"")+"</span></div>";
-            return;
+            if(p.status==="error"){
+              h+="<div class='tchip'><span class='st st-error'>✗</span><span class='tn'>"+esc(p.name)+"</span>"
+                +"<span class='ts'>"+esc(p.summary||"")+"</span></div>";
+            }
+            return;   // completed quiet tools: invisible
           }
           var st = p.status==="running" ? "<span class='spin'></span><span class='st st-run'>运行中</span>"
                  : p.status==="error" ? "<span class='st st-error'>✗ 出错</span>"
@@ -697,6 +718,7 @@ function renderSession(){
           h+="</div></details>";
         }
       });
+      h+="</div>";
     }
   });
   h+="</div>";
