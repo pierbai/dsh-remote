@@ -44,7 +44,7 @@ REQUEST_TIMEOUT = float(os.environ.get("RELAY_TIMEOUT", "600"))
 
 V1_MAX = 60000      # envelope bytes that still fit in one Ably message
 CHUNK = 40000       # base64 characters per v2 message (~40 KB on the wire)
-HB_TTL = 90.0       # seconds a bridge heartbeat counts as alive
+HB_TTL = 360.0      # bridge heartbeats every 120s now; 3-beat tolerance
 GZIP_MIN = 40000    # compress JSON request bodies at least this large
 SSE_TIMEOUT = 90.0  # SSE read timeout (Ably keepalives arrive well within)
 QUOTA_RETRY = 300.0 # seconds between retries while quota-blocked (40112)
