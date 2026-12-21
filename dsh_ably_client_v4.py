@@ -9,7 +9,9 @@ v3 -> v4 (2026-12-01):
   - 40112 (account blocked, message limits exceeded) 额度耗尽识别：
     每 300s 重试一次，单行日志（不刷屏）。
   - 保留 v3 的全部可靠性资产：轮询线程 catch BaseException 永不死 +
-    poller_supervisor 看护线程（30s 检查，死了就拉起）+ gzip 请求压缩。
+    poller_supervisor 看护线程（30s 检查，死了就拉起）+ 请求 thinking 剥离。
+  - 2026-12-21 (v4.1): 请求体不再 gzip 压缩（网关对解压比 >200x 的请求回 413）。
+    大请求改由 v2 分片（40000 字符/片）承载，实测 2MB 纯文本网关可直接接受。
   - SSE 属于"永不退出"的长连接循环；supervisor 看到线程活着即健康。
     SSE 不可用（如公司代理断）会自动重连，重连间隙请求端会 504 超时，
     与 v3 轮询失败时的表现一致。
@@ -300,11 +302,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b""
         rid = uuid.uuid4().hex[:12]
         headers = {k: v for k, v in self.headers.items()}
-        # Shrink large JSON bodies. Without this a DSH turn (~125 KB even for
-        # "hi") cannot fit in one Ably message while the v1 bridge is in use.
-        # The VW gateway accepts `Content-Encoding: gzip` request bodies; the
-        # ZBook proxy then forwards them untouched, so `thinking` must be
-        # stripped here instead of there.
+        # 2026-12-21: NO gzip request compression any more. The VW gateway
+        # rejects bodies whose decompressed size is >200x their wire size
+        # ("Request body expands more than 200 times when decoded", HTTP 413).
+        # A long, repetitive DSH context (~500k+ tokens, ~2MB JSON) compresses
+        # far beyond that ratio. Plain JSON rides the v2 chunked protocol
+        # instead (40000 chars per Ably message), which has no size ceiling.
+        # `thinking` is still stripped here (gateway bug #1) before chunking.
         if raw and len(raw) >= GZIP_MIN:
             try:
                 obj = json.loads(raw)
@@ -312,12 +316,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 obj = None
             if isinstance(obj, dict):
                 obj.pop("thinking", None)
-                comp = gzip.compress(
-                    json.dumps(obj, separators=(",", ":")).encode("utf-8"), 6)
-                if len(comp) < len(raw):
-                    log(f"gzip request body {len(raw)}B -> {len(comp)}B")
-                    raw = comp
-                    headers["content-encoding"] = "gzip"
+                raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
         envelope = {
             "id": rid,
             "method": method,
