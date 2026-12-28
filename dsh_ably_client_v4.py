@@ -30,6 +30,7 @@ import http.client
 import http.server
 import json
 import os
+import queue as queue_mod
 import threading
 import time
 import urllib.parse
@@ -63,6 +64,36 @@ _responses = {}          # id -> response envelope
 _resp_lock = threading.Lock()
 _chunks = {}             # id -> {"n": int, "parts": {i: str}}
 _chunks_lock = threading.Lock()
+_streams = {}            # id -> _StreamSlot  (v4.3 incremental __s responses)
+_streams_lock = threading.Lock()
+
+
+class _StreamSlot:
+    """Inbox for one in-flight streaming response (v4.3).
+
+    `q` yields parts in publish order; `next_i` reorders by the bridge's "i"
+    field in case Ably redelivers a message late (defensive)."""
+    __slots__ = ("q", "next_i", "pending", "final", "status", "headers")
+
+    def __init__(self):
+        self.q = queue_mod.Queue()
+        self.next_i = 0
+        self.pending = {}
+        self.final = False
+        self.status = None
+        self.headers = None
+
+
+def _stream_msg(obj):
+    """If obj is a __s message for a request we are waiting on, enqueue it."""
+    rid = obj.get("id")
+    if not rid:
+        return True
+    with _streams_lock:
+        slot = _streams.get(rid)
+    if slot is not None:
+        slot.q.put(obj)
+    return True
 _bridge_seen = [0.0]
 _poller_thread = None     # handle for the supervisor
 _quota_blocked = [False] # shared with request path (for nicer 502 messages)
@@ -193,6 +224,9 @@ def handle_event(text):
             if not _bridge_seen[0]:
                 log("bridge v2 heartbeat seen; chunked mode enabled")
             _bridge_seen[0] = time.time()
+            continue
+        if obj.get("__s"):
+            _stream_msg(obj)
             continue
         if obj.get("__v") == 2:
             res = collect_v2(obj)
@@ -336,9 +370,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "path": self.path,
             "headers": headers,
             "body_b64": base64.b64encode(raw).decode() if raw else None,
+            # v4.3: ask the bridge to stream SSE responses back as __s messages
+            # (incremental). Old bridges ignore this extra field.
+            "stream": 1,
         }
         use_v2 = (time.time() - _bridge_seen[0]) < HB_TTL
 
+        # v4.3: register the streaming inbox BEFORE publishing the request,
+        # so no __s message can arrive before the slot exists.
+        slot = _StreamSlot()
+        with _streams_lock:
+            _streams[rid] = slot
+        try:
+            self._send_request_and_relay(rid, slot, method, envelope, use_v2, raw, headers)
+        finally:
+            with _streams_lock:
+                _streams.pop(rid, None)
+
+    def _send_request_and_relay(self, rid, slot, method, envelope, use_v2, raw, headers):
+        """Publish the request (v2 parallel or v1), then relay the response."""
         if use_v2:
             parts = encode_parts(envelope)
             n = len(parts)
@@ -389,28 +439,84 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         deadline = time.time() + REQUEST_TIMEOUT
         result = None
+        started = False
+        final = False
         while time.time() < deadline:
             with _resp_lock:
-                if rid in _responses:
-                    result = _responses.pop(rid)
-                    break
-            time.sleep(0.3)
+                result = _responses.pop(rid, None)
+            if result is not None:
+                break
+            try:
+                cur = slot.q.get(timeout=0.3)
+            except queue_mod.Empty:
+                continue
+            deadline = time.time() + REQUEST_TIMEOUT  # idle timeout, progress resets it
+            ci = cur.get("i", slot.next_i)
+            if ci < slot.next_i:
+                continue  # late duplicate (SSE reconnect replay) — already written
+            slot.pending[ci] = cur
+            while slot.next_i in slot.pending:
+                nxt = slot.pending.pop(slot.next_i)
+                slot.next_i += 1
+                if nxt.get("e"):
+                    final = True
+                    continue
+                if not started and (nxt.get("st") is not None or nxt.get("d")):
+                    hdrs = nxt.get("h") or {}
+                    ctype = (hdrs.get("content-type") or hdrs.get("Content-Type")
+                             or "text/event-stream")
+                    self.send_response(nxt.get("st", 200))
+                    self.send_header("content-type", ctype)
+                    self.send_header("cache-control", "no-cache")
+                    self.send_header("transfer-encoding", "chunked")
+                    self.end_headers()
+                    started = True
+                d = nxt.get("d")
+                if d and method != "HEAD":
+                    data = base64.b64decode(d)
+                    if nxt.get("z"):
+                        data = gzip.decompress(data)
+                    if data:
+                        self.wfile.write(("%x\r\n" % len(data)).encode()
+                                         + data + b"\r\n")
+                        self.wfile.flush()
+            if final:
+                break
 
-        if result is None:
-            log(f"timeout waiting for bridge ({rid})")
-            self._fail(504, "timeout waiting for ZBook bridge")
+        if result is not None:
+            # Full-response path: legacy bridge (no __s), or a non-SSE reply
+            # (JSON error / models list) that the bridge published as __v2.
+            body = base64.b64decode(result.get("body_b64") or "")
+            self.send_response(result.get("status", 502))
+            headers = result.get("headers") or {}
+            ctype = (headers.get("Content-Type") or headers.get("content-type")
+                     or "application/json")
+            self.send_header("content-type", ctype)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            if method != "HEAD":
+                self.wfile.write(body)
             return
 
-        body = base64.b64decode(result.get("body_b64") or "")
-        self.send_response(result.get("status", 502))
-        headers = result.get("headers") or {}
-        ctype = (headers.get("Content-Type") or headers.get("content-type")
-                 or "application/json")
-        self.send_header("content-type", ctype)
-        self.send_header("content-length", str(len(body)))
-        self.end_headers()
-        if method != "HEAD":
-            self.wfile.write(body)
+        if not started:
+            if final:
+                log(f"stream ended without data ({rid})")
+                self._fail(502, "bridge stream ended without data")
+            else:
+                log(f"timeout waiting for bridge ({rid})")
+                self._fail(504, "timeout waiting for ZBook bridge")
+            return
+
+        try:
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+        except OSError as e:
+            log(f"client write error {rid}: {e}")
+        if final:
+            log(f"stream complete {rid}")
+        else:
+            self.close_connection = True
+            log(f"stream cut after headers (deadline) {rid}")
 
     def do_POST(self):
         self._proxy("POST")
