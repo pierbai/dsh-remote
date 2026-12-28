@@ -34,6 +34,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 ABLY_KEY = os.environ.get(
     "ABLY_KEY",
@@ -48,6 +49,8 @@ V1_MAX = 60000      # envelope bytes that still fit in one Ably message
 CHUNK = 40000       # base64 characters per v2 message (~40 KB on the wire)
 HB_TTL = 360.0      # bridge heartbeats every 120s now; 3-beat tolerance
 GZIP_MIN = 40000    # compress JSON request bodies at least this large
+PARALLEL_CHUNKS = 8 # parallel chunk publishes (sequential = ~530ms/chunk; 8x -> ~105ms)
+                    # measured 2026-12-28: 139-chunk request 75s -> 15s TTFT
 SSE_TIMEOUT = 90.0  # SSE read timeout (Ably keepalives arrive well within)
 QUOTA_RETRY = 300.0 # seconds between retries while quota-blocked (40112)
 
@@ -302,13 +305,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b""
         rid = uuid.uuid4().hex[:12]
         headers = {k: v for k, v in self.headers.items()}
-        # 2026-12-21: NO gzip request compression any more. The VW gateway
-        # rejects bodies whose decompressed size is >200x their wire size
-        # ("Request body expands more than 200 times when decoded", HTTP 413).
-        # A long, repetitive DSH context (~500k+ tokens, ~2MB JSON) compresses
-        # far beyond that ratio. Plain JSON rides the v2 chunked protocol
-        # instead (40000 chars per Ably message), which has no size ceiling.
-        # `thinking` is still stripped here (gateway bug #1) before chunking.
+        # `thinking` is stripped here (gateway bug #1) before chunking.
         if raw and len(raw) >= GZIP_MIN:
             try:
                 obj = json.loads(raw)
@@ -316,7 +313,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 obj = None
             if isinstance(obj, dict):
                 obj.pop("thinking", None)
-                raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+                norm = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+                # 2026-12-28 (v4.2): guarded gzip. The gateway rejects bodies
+                # whose decompressed size is >200x their wire size ("Request
+                # body expands more than 200 times when decoded", HTTP 413).
+                # Measured: 30.8x passes, 282.5x fails. Compress only when the
+                # ratio stays <= 50x (4x headroom); otherwise send plain JSON
+                # through the v2 chunked protocol (always safe).
+                comp = gzip.compress(norm, 6)
+                ratio = len(norm) / max(1, len(comp))
+                if ratio <= 50.0:
+                    raw = comp
+                    headers["content-encoding"] = "gzip"
+                    log(f"gzip request body {len(norm)}B -> {len(comp)}B "
+                        f"({ratio:.1f}x)")
+                else:
+                    raw = norm
+                    log(f"gzip skipped: ratio {ratio:.1f}x > 50x (would risk 413)")
         envelope = {
             "id": rid,
             "method": method,
@@ -328,17 +341,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if use_v2:
             parts = encode_parts(envelope)
-            for i, part in enumerate(parts):
+            n = len(parts)
+            # Parallel chunk publish (2026-12-28): sequential REST publishes
+            # cost ~530ms each; a 139-chunk request burned ~75s of TTFT on
+            # upload alone. 8 concurrent workers measured ~105ms/chunk
+            # (5x faster). Order-independent: chunks carry (i, n) and the
+            # bridge reassembles by index.
+            failed = None
+            if n > 1:
+                with ThreadPoolExecutor(max_workers=min(PARALLEL_CHUNKS, n)) as ex:
+                    futs = {ex.submit(publish, CH_REQ, json.dumps(
+                        {"__v": 2, "id": rid, "i": i, "n": n, "d": part},
+                        separators=(",", ":"))): i for i, part in enumerate(parts)}
+                    for fut in as_completed(futs):
+                        try:
+                            st = fut.result()
+                        except OSError as e:
+                            failed = failed or f"publish error {e}"
+                            continue
+                        if st not in (200, 201):
+                            failed = failed or st
+            else:
                 st = publish(CH_REQ, json.dumps(
-                    {"__v": 2, "id": rid, "i": i, "n": len(parts), "d": part},
+                    {"__v": 2, "id": rid, "i": 0, "n": 1, "d": parts[0]},
                     separators=(",", ":")))
                 if st not in (200, 201):
-                    if st == 401:
-                        self._fail(502, "ably publish refused (quota blocked? see client log)")
-                    else:
-                        self._fail(502, f"ably publish failed: {st}")
-                    return
-            log(f"sent {rid} ({len(raw)}B request, {len(parts)} chunk(s))")
+                    failed = st
+            if failed is not None:
+                if failed == 401:
+                    self._fail(502, "ably publish refused (quota blocked? see client log)")
+                else:
+                    self._fail(502, f"ably publish failed: {failed}")
+                return
+            log(f"sent {rid} ({len(raw)}B request, {n} chunk(s))")
         else:
             data = json.dumps(envelope, separators=(",", ":"))
             if len(data) > V1_MAX:
